@@ -104,3 +104,12 @@ test("frågan tas ur citatet i ett svar, i Apple Mail, Gmail och Outlook", () =>
   assert.equal(quotedText("Okej.\n\nFrån: Kim <k@x.se>\nSkickat: den 16 oktober 2026 10:00\nTill: Exempel\nÄmne: Fråga\n\nHar ni salsa?"), "Har ni salsa?");
   assert.equal(quotedText("Bara ett nytt mejl."), "");
 });
+
+test("signaturen hamnar mellan svaret och citatet, och utelämnas när den saknas", async () => {
+  const mejl = await parseMail(mail(["From: Kim <kim@example.com>", "Subject: Kvitto", "Message-ID: <k1@example.com>"], "Kan ni skicka kvittot igen?"), { mapp: "INBOX", uid: 1, riktning: "in" });
+  const withSig = (await composeReply({ fran: "info@exempel.se", mejl, svar: "Hej Kim :)\n\nJag skickar det igen.\n\nHa en fin dag!", signatur: "\nAnna\nExempelbolaget\n" })).toString();
+  const body = (await parseMail(withSig, { mapp: "x", uid: 2, riktning: "ut" })).helText;
+  assert.match(body, /^Hej Kim :\)\n\nJag skickar det igen\.\n\nHa en fin dag!\n\nAnna\nExempelbolaget\n\nKim skrev:\n> Kan ni skicka kvittot igen\?$/);
+  const without = (await composeReply({ fran: "info@exempel.se", mejl, svar: "Hej", signatur: "  \n" })).toString();
+  assert.match((await parseMail(without, { mapp: "x", uid: 3, riktning: "ut" })).helText, /^Hej\n\nKim skrev:/);
+});

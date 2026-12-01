@@ -16,7 +16,7 @@
 
   Skriver bara antal och kategorier, aldrig avsändare eller innehåll.
 */
-import { appendFile } from "node:fs/promises";
+import { appendFile, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { getState, hasDraft, maxUid, open, saveDraft, saveMail, setState, similarAnswered } from "./lib/db.js";
@@ -112,6 +112,8 @@ export async function run({ env = process.env, ai, log = console.log } = {}) {
     const drafts = env.MEJL_UTKASTMAPP ? await ensureFolder(client, env.MEJL_UTKASTMAPP) : await findFolder(client, "\\Drafts");
     if (!drafts) throw new Error("Hittar ingen utkastmapp. Sätt MEJL_UTKASTMAPP.");
     const kunskap = await knowledge(env);
+    // The signature under every draft (signatur.txt in the repository root), if there is one.
+    const signatur = await readFile(env.MEJL_SIGNATUR_FIL || path.join(path.dirname(fileURLToPath(import.meta.url)), "signatur.txt"), "utf8").catch(() => "");
     // Threads where a mail in the inbox is flagged are handled by a person: no drafts there.
     const flagged = await flaggedIds(client, "INBOX");
 
@@ -134,7 +136,7 @@ export async function run({ env = process.env, ai, log = console.log } = {}) {
           ai ??= anthropic(env);
           const svar = await writeDraft({ client: ai, model, kunskap, mejl, tidigare });
           if (svar.atgard === "utkast") {
-            await appendDraft(client, drafts, await composeReply({ fran, mejl, svar: svar.svar }));
+            await appendDraft(client, drafts, await composeReply({ fran, mejl, svar: svar.svar, signatur }));
             stats.utkast++;
           } else {
             stats.hoppade++;

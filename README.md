@@ -40,6 +40,12 @@ skickar.
 - **Reglerna:** `regler.md`, det som inte står någon annanstans. Går före allt annat.
 - **Tidigare svar** ur arkivet.
 
+## Signaturen
+
+Ett utkast som läggs direkt i brevlådan får ingen signatur av e-postprogrammet. Skriv därför
+signaturen i `signatur.txt` i repots rot, som vanlig text. Den läggs under varje utkast, före
+kundens citerade mejl. Finns ingen fil blir det ingen signatur.
+
 ## Var mejlen finns
 
 Mejlen innehåller personuppgifter och ligger i en Cloudflare D1-databas inom EU, aldrig i repot.
@@ -79,6 +85,8 @@ utkast skrivs. Veckorapporten skickar bara lärdomarna, som är allmänt formule
    | `MEJL_UTKASTMAPP` | `Agentutkast`, så att utkasten hålls isär från personalens |
    | `MEJL_FRAN` | avsändaren kunden ser, till exempel `Företaget <info@er-doman.se>` |
    | `MEJL_UTESLUT` | sätts i steg 7 |
+
+   Skriv också signaturen i `signatur.txt` (se Signaturen nedan).
 
 7. **Välj mappar:** kör Actions, Mejlagenten, Run workflow, läge `mappar`. Det läser inga mejl,
    bara mappnamn och antal. Lägg mappar med löner, ansökningar, avtal, personal och annat

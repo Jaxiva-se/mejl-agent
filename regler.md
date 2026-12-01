@@ -7,7 +7,14 @@ docs/fragor-till-mote.md). Ta bort en rubrik som inte behövs.
 
 ## Vem som svarar
 
+## Längd
+
+- Svara kort, oftast två till fyra meningar. Kunderna vet ofta vad de vill och behöver bara ett besked.
+- Ber kunden om något vi ska göra: bekräfta kort att vi fixar det. Förklara inte hur och upprepa inte det kunden skrivit.
+
 ## Hälsning, ton och avslut
+
+- Skriv ingen signatur. Den läggs till automatiskt från signatur.txt.
 
 ## Mejl som inte ska få något utkast
 

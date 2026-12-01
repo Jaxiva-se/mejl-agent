@@ -126,7 +126,10 @@ kommer från och med nu.` och visa `MEJL_UTKASTMAPP: Agentutkast` i miljölistan
      fråga) hör hemma i `regler.md`.
    - Skillnaden mellan villkoren och hur personen gör i praktiken är viktig. Skriv båda, och
      låt agenten fråga granskaren i stället för att lova undantag.
-   - Signatur: läggs den till av e-postprogrammet ska agenten inte skriva någon.
+   - Signatur: e-postprogrammet lägger ingen signatur på utkasten. Be om den exakta texten och
+     skriv den i `signatur.txt`. Agenten skriver aldrig någon själv.
+   - Längd: de flesta vill ha korta svar. Fråga hur långa svaren brukar vara, och skriv det
+     under Längd i `regler.md`.
    - Jämför med `kunskap/` och webbplatsen. Säger de olika saker: tala om det för användaren.
    - Det du tolkat själv: säg det till användaren, med vad du valde.
 4. Saknas något viktigt: lista frågorna, i stället för att gissa.
