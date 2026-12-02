@@ -46,3 +46,17 @@ test("veckonumret följer ISO, och en vecka utan lärdomar säger det", async ()
   assert.match(text, /Inga utkast har jämförts med skickade svar än/);
   assert.doesNotMatch(text, /FÖRSLAG/);
 });
+
+test("kostnaden räknas per modell, och okända modeller sägs ut", async () => {
+  const { cost } = await import("../lib/priser.js");
+  const c = cost({ "claude-sonnet-5-5": { in: 1_000_000, ut: 100_000, cacheLas: 2_000_000, cacheSkriv: 100_000 }, "claude-haiku-5-5": { in: 2_000_000, ut: 0 }, "x-modell": { in: 5 } });
+  // 2 + 1 + 0.2 + 0.25 + 0.2 = 3.65
+  assert.deepEqual(c, { dollar: 3.65, unknown: ["x-modell"] });
+});
+
+test("rapporten visar träffsäkerhet med veckorna innan, och kostnad", async () => {
+  const { reportText } = await import("../lib/rapport.js");
+  const text = reportText({ utkast: 10, hoppade: 2, fel: 0, kategorier: [], grader: [], lardomar: [], traff: [{ bra: 6, alla: 10 }, { bra: 4, alla: 10 }, { bra: 0, alla: 0 }, { bra: 1, alla: 4 }], forbrukning: { "claude-sonnet-5-5": { anrop: 12 }, "claude-haiku-5-5": { anrop: 14 } }, kostnad: { dollar: 0.42, unknown: [] } }, undefined, { vecka: 50 });
+  assert.match(text, /TRÄFFSÄKERHET\n- 60 % av utkasten skickades nästan som de var \(6 av 10 som jämförts\)\n- Veckorna innan, senaste först: 40 %, 25 %/);
+  assert.match(text, /KOSTNAD\n- Uppskattat 0,42 dollar för 26 anrop till Claude/);
+});

@@ -23,11 +23,16 @@ körningarna i GitHub Actions. Utkasten skrivs av Claude (Anthropic).
    - Nya mejl i skickat läses in, och varje svar jämförs med agentens utkast (lärandet).
    - Nya mejl i inkorgen sparas. Nyhetsbrev, autosvar, studsar, besvarade mejl och trådar som
      är flaggade i inkorgen hoppas över.
-   - De mest lika frågorna som ni svarat på förut hämtas ur arkivet.
-   - Claude får frågan, de tidigare svaren, kunskapen och reglerna, och skriver ett utkast.
+   - En liten, billig modell (Claude Haiku) sorterar bort det som inte väntar på svar.
+   - De mest lika frågorna som ni svarat på förut hämtas ur arkivet, och tidigare mejl i samma
+     tråd.
+   - Claude får frågan med bifogade bilder och PDF:er, tråden, de tidigare svaren, kunskapen,
+     mallarna och reglerna, och skriver ett utkast. Personnummer, telefonnummer, kort- och
+     kontonummer och e-postadresser maskeras först.
    - Utkastet läggs i utkastmappen med kundens mejl citerat under.
-3. **Veckorapport** (måndag 06:23 UTC): siffror, hur utkasten användes, vanligaste ämnen, vad
-   agenten lärt sig och numrerade förslag på regler. Svarar man från brevlådan med numren
+3. **Veckorapport** (måndag 06:23 UTC): siffror, träffsäkerhet (andel utkast som skickades
+   nästan som de var, med veckorna innan), uppskattad kostnad, vanligaste ämnen, vad agenten
+   lärt sig och numrerade förslag på regler. Svarar man från brevlådan med numren
    läggs de in i `regler.md` vid nästa körning, och filen sparas i repot.
 
 Det agenten inte vet skriver den som `[[FRÅGA: ...]]` i utkastet. Ta bort markeringen innan du
@@ -38,6 +43,7 @@ skickar.
 - **Kunskapen:** Markdown-filerna i `kunskap/` (se `kunskap/README.md`).
 - **Förmågekartan:** `kunskap/tjanst.md`, vad kunden kan göra i er tjänst, skapad ur koden.
 - **Reglerna:** `regler.md`, det som inte står någon annanstans. Går före allt annat.
+- **Mallar:** färdiga svar per ämne i `mallar/` (se `mallar/README.md`).
 - **Tidigare svar** ur arkivet.
 
 ## Signaturen
@@ -49,12 +55,21 @@ kundens citerade mejl. Finns ingen fil blir det ingen signatur.
 ## Var mejlen finns
 
 Mejlen innehåller personuppgifter och ligger i en Cloudflare D1-databas inom EU, aldrig i repot.
-Loggarna i GitHub visar bara antal och kategorier. Mejlens text skickas till Anthropic när ett
-utkast skrivs. Veckorapporten skickar bara lärdomarna, som är allmänt formulerade.
+Loggarna i GitHub visar bara antal och kategorier. Mejlens text, och bifogade bilder och PDF:er,
+skickas till Anthropic när ett utkast skrivs, med personnummer, telefonnummer, kort- och
+kontonummer och e-postadresser maskerade (`lib/maska.js`). I bilder maskeras ingenting.
+Veckorapporten skickar bara lärdomarna, som är allmänt formulerade.
+
+Arkivet rensas en gång om dagen: mejl äldre än `MEJL_SPARA_DAGAR` (730 dagar, två år) tas bort,
+med utkast och lärdomar från samma tid.
 
 ## Sätta upp, steg för steg
 
 1. **Skapa ert repo** från den här mallen (Use this template). Gör det privat.
+
+   **Snabbare:** gör steg 2 till 4, och kör sedan `node uppsattning.mjs` på din dator i ert repo
+   (med GitHub CLI inloggat). Det frågar efter ett värde i taget och lägger in secrets och
+   variabler åt dig. Kör sedan läget `kontroll`.
 2. **Cloudflare D1:** skapa en databas inom EU, i Cloudflare under Storage & databases, D1,
    Create, med Location: EU. Eller:
 
@@ -105,6 +120,7 @@ utkast skrivs. Veckorapporten skickar bara lärdomarna, som är allmänt formule
 
 | Läge | Vad det gör |
 |---|---|
+| `kontroll` | Kontrollerar secrets, brevlådan, mapparna, databasen, Claude, signaturen och kunskapen |
 | `mappar` | Visar mappar, antal mejl och vilka som läses. Läser inga mejl |
 | `prov` | Import till en tillfällig fil och utkast till de senaste mejlen. Ingen Cloudflare |
 | `importera` | Läser in historiken till D1. Kan köras om, fortsätter där den slutade |
@@ -125,6 +141,8 @@ utkast skrivs. Veckorapporten skickar bara lärdomarna, som är allmänt formule
 | `MEJL_MAX` | `30` | Högst så många mejl per körning |
 | `MEJL_RAPPORT_SVAR` | (brevlådan) | Om svar på veckorapporten också ska gå till någon annan |
 | `CLAUDE_MODEL` | `claude-sonnet-5-5` | Modellen som skriver |
+| `MEJL_SORTERA_MODELL` | `claude-haiku-5-5` | Modellen som sorterar bort det som inte väntar på svar. `av` stänger av steget |
+| `MEJL_SPARA_DAGAR` | `730` | Hur länge mejlen sparas i arkivet |
 
 ## Bra att veta
 

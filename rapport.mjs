@@ -12,9 +12,9 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { getState, open, setState } from "./lib/db.js";
+import { getState, open, saveUsage, setState } from "./lib/db.js";
 import { connect } from "./lib/imap.js";
-import { anthropic } from "./lib/claude.js";
+import { anthropic, takeUsage } from "./lib/claude.js";
 import { collect, composeReport, isoWeek, reportText, summarize } from "./lib/rapport.js";
 
 const RULES = path.join(path.dirname(fileURLToPath(import.meta.url)), "regler.md");
@@ -52,6 +52,8 @@ export async function report({ env = process.env, ai, now = new Date(), log = co
     log(`Veckorapport vecka ${vecka}: ${stats.utkast} utkast, ${stats.lardomar.length} lärdomar, ${summary?.forslag.length ?? 0} förslag på regler`);
     return { vecka, stats, summary, text, messageId };
   } finally {
+    const used = takeUsage();
+    if (Object.keys(used).length) await saveUsage(db, new Date().toISOString().slice(0, 10), used).catch(() => {});
     await db.close();
   }
 }

@@ -19,13 +19,15 @@
 import { appendFile, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { getState, hasDraft, maxUid, open, saveDraft, saveMail, setState, similarAnswered } from "./lib/db.js";
+import { getState, hasDraft, maxUid, open, prune, saveDraft, saveMail, saveUsage, setState, similarAnswered, threadMails } from "./lib/db.js";
 import { appendDraft, connect, ensureFolder, findFolder, flaggedIds, readFolder } from "./lib/imap.js";
 import { knowledge } from "./lib/kunskap.js";
 import { compareAll } from "./lib/larande.js";
 import { appendRules, interpretReply } from "./lib/regelsvar.js";
 import { ftsQuery, parseMail, skipReason } from "./lib/text.js";
 import { anthropic, composeReply, writeDraft } from "./lib/utkast.js";
+import { takeUsage } from "./lib/claude.js";
+import { sort } from "./lib/sortera.js";
 
 const RULES = path.join(path.dirname(fileURLToPath(import.meta.url)), "regler.md");
 
@@ -41,7 +43,9 @@ export async function run({ env = process.env, ai, log = console.log } = {}) {
   const max = Number(env.MEJL_MAX || 10);
   const fran = env.MEJL_FRAN || env.MEJL_IMAP_USER;
   const egna = [env.MEJL_IMAP_USER, ...(env.MEJL_EGNA || "").split(",")].map((s) => (s ?? "").trim().toLowerCase()).filter(Boolean);
-  const stats = { nya: 0, utkast: 0, hoppade: 0, fel: 0, kategorier: {}, skal: {}, skickade: 0, jamforda: 0, grader: {}, larfel: 0, nyaRegler: [] };
+  const stats = { nya: 0, utkast: 0, hoppade: 0, fel: 0, kategorier: {}, skal: {}, skickade: 0, jamforda: 0, grader: {}, larfel: 0, nyaRegler: [], rensade: 0, forbrukning: {} };
+  // The small model that sorts out mail needing no answer. "av" turns the step off.
+  const sortModel = env.MEJL_SORTERA_MODELL || "claude-haiku-5-5";
 
   const db = await open(env);
   const client = connect(env);
@@ -88,6 +92,15 @@ export async function run({ env = process.env, ai, log = console.log } = {}) {
       Object.assign(stats, { jamforda: learned.jamforda, grader: learned.grader, larfel: learned.fel });
     }
 
+    // Once a day: mail older than the retention time (MEJL_SPARA_DAGAR, 730) leaves the archive.
+    const today = new Date().toISOString().slice(0, 10);
+    if ((await getState(db, "rensat")) !== today) {
+      const days = Number(env.MEJL_SPARA_DAGAR || 730);
+      stats.rensade = await prune(db, new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString());
+      // A big first clean-up is done over several days: only mark the day when it is finished.
+      if (stats.rensade < 2000) await setState(db, "rensat", today);
+    }
+
     // Where the inbox is right now. The key holds UIDVALIDITY: if the server renumbers the
     // folder, we start over from "now" instead of answering everything again.
     const info = await readFolder(client, "INBOX");
@@ -132,18 +145,25 @@ export async function run({ env = process.env, ai, log = console.log } = {}) {
           const why = skip || "har redan ett utkast";
           stats.skal[why] = (stats.skal[why] ?? 0) + 1;
         } else {
-          const tidigare = await similarAnswered(db, ftsQuery(`${mejl.amne} ${mejl.text}`), { notMessageId: mejl.messageId });
           ai ??= anthropic(env);
-          const svar = await writeDraft({ client: ai, model, kunskap, mejl, tidigare });
+          // A cheap first look: mail that needs no answer never reaches the bigger model.
+          let sorted = null;
+          if (sortModel !== "av") sorted = await sort({ client: ai, model: sortModel, regler: kunskap.regler, mejl }).catch(() => null);
+          const tidigare = sorted && !sorted.svarBehovs ? [] : await similarAnswered(db, ftsQuery(`${mejl.amne} ${mejl.text}`), { notMessageId: mejl.messageId });
+          const trad = sorted && !sorted.svarBehovs ? [] : (await threadMails(db, [...mejl.references, mejl.svarPa])).filter((t) => t.message_id !== mejl.messageId);
+          const svar = sorted && !sorted.svarBehovs
+            ? { atgard: "hoppa_over", kategori: sorted.kategori, svar: "", skal: sorted.skal, modell: sortModel }
+            : { ...(await writeDraft({ client: ai, model, kunskap, mejl, tidigare, trad })), modell: model };
           if (svar.atgard === "utkast") {
             await appendDraft(client, drafts, await composeReply({ fran, mejl, svar: svar.svar, signatur }));
             stats.utkast++;
           } else {
             stats.hoppade++;
-            stats.skal["modellen: inget svar väntas"] = (stats.skal["modellen: inget svar väntas"] ?? 0) + 1;
+            const why = svar.modell === sortModel ? "sorteringen: inget svar väntas" : "modellen: inget svar väntas";
+            stats.skal[why] = (stats.skal[why] ?? 0) + 1;
           }
           stats.kategorier[svar.kategori] = (stats.kategorier[svar.kategori] ?? 0) + 1;
-          await saveDraft(db, { messageId: mejl.messageId, atgard: svar.atgard, kategori: svar.kategori, modell: model, text: svar.svar, skal: svar.skal, kallor: tidigare.map((t) => t.id) });
+          await saveDraft(db, { messageId: mejl.messageId, atgard: svar.atgard, kategori: svar.kategori, modell: svar.modell, text: svar.svar, skal: svar.skal, kallor: tidigare.map((t) => t.id) });
         }
       } catch (e) {
         // One broken mail must not stop the inbox. It is recorded so it can be found again.
@@ -155,6 +175,9 @@ export async function run({ env = process.env, ai, log = console.log } = {}) {
     }
     return stats;
   } finally {
+    // The tokens this run used, per model, for the cost in the weekly report.
+    stats.forbrukning = takeUsage();
+    if (Object.keys(stats.forbrukning).length) await saveUsage(db, new Date().toISOString().slice(0, 10), stats.forbrukning).catch(() => {});
     await client.logout().catch(() => {});
     await db.close();
   }
@@ -169,6 +192,8 @@ export function summary(stats) {
     stats.skickade || stats.jamforda || stats.larfel
       ? `Lärande: ${stats.skickade ?? 0} skickade svar lästa, ${stats.jamforda ?? 0} jämförda med utkastet${stats.larfel ? `, ${stats.larfel} väntar till nästa körning` : ""}${Object.keys(stats.grader ?? {}).length ? `\n${list(stats.grader)}` : ""}`
       : "",
+    stats.rensade ? `Rensade ur arkivet (äldre än lagringstiden): ${stats.rensade}` : "",
+    Object.keys(stats.forbrukning ?? {}).length ? `Anrop till Claude:\n${Object.entries(stats.forbrukning).map(([m, u]) => `- ${m}: ${u.anrop}`).join("\n")}` : "",
     stats.nyaRegler?.length ? `Nya regler från svar på veckorapporten:\n${stats.nyaRegler.map((r) => `- ${r}`).join("\n")}` : "",
   ].filter(Boolean).join("\n\n");
 }

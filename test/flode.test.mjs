@@ -48,7 +48,7 @@ async function setup(t, store = storage()) {
   await mkdir(path.join(dir, "kunskap"));
   await writeFile(path.join(dir, "kunskap", "verksamhet.md"), "# Exempelbolaget\nVi har kurser i dans.");
   await writeFile(path.join(dir, "regler.md"), "## Ton\n- Hälsa med Hej.");
-  const env = { MEJL_IMAP_HOST: "127.0.0.1", MEJL_IMAP_PORT: String(server.server.address().port), MEJL_IMAP_USER: "testuser", MEJL_IMAP_PASSWORD: "testpass", MEJL_FRAN: "info@exempel.se", MEJL_EGNA: "info@exempel.se", MEJL_DB: path.join(dir, "test.sqlite"), MEJL_KUNSKAP: path.join(dir, "kunskap"), MEJL_REGLER: path.join(dir, "regler.md") };
+  const env = { MEJL_IMAP_HOST: "127.0.0.1", MEJL_IMAP_PORT: String(server.server.address().port), MEJL_IMAP_USER: "testuser", MEJL_IMAP_PASSWORD: "testpass", MEJL_FRAN: "info@exempel.se", MEJL_EGNA: "info@exempel.se", MEJL_DB: path.join(dir, "test.sqlite"), MEJL_KUNSKAP: path.join(dir, "kunskap"), MEJL_REGLER: path.join(dir, "regler.md"), MEJL_MALLAR: path.join(dir, "mallar"), MEJL_SORTERA_MODELL: "av" };
   const client = new ImapFlow({ host: env.MEJL_IMAP_HOST, port: Number(env.MEJL_IMAP_PORT), secure: false, auth: { user: "testuser", pass: "testpass" }, logger: false });
   await client.connect();
   t.after(async () => {
@@ -596,4 +596,107 @@ test("testutkast: ett i varje utkastmapp, och loggen säger vilken agenten anvä
   assert.match(d.mail.amne, /^Test \d från mejlagenten: mappen INBOX\.Utkast$/);
   assert.match(d.mail.text, /Det ligger i mappen INBOX\.Utkast\./);
   assert.ok(d.flags.has("\\Draft"));
+});
+
+test("sortering, tråd, bilagor, maskning och förbrukning", async (t) => {
+  const { env, client } = await setup(t);
+  (await import("../lib/claude.js")).takeUsage();
+  env.MEJL_SORTERA_MODELL = "claude-haiku-5-5";
+  await importAll({ env, log: () => {} });
+  await run({ env, ai: fakeAi({}), log: () => {} });
+
+  // A newsletter-like mail the small model sorts out, and a reply in an earlier thread with a screenshot.
+  await client.append("INBOX", "From: Butik <info@butik.se>\r\nSubject: Kvitto\r\nMessage-ID: <k1@butik.se>\r\n\r\nTack för ditt köp. Ordernummer 991.\r\n");
+  const png = Buffer.alloc(20000, 1).toString("base64").replace(/.{76}/g, "$&\r\n");
+  await client.append("INBOX", [
+    "From: Anna Berg <anna@example.com>", "Subject: Re: Byta kurs", "Message-ID: <q1b@example.com>", "In-Reply-To: <s1@exempel.se>", "References: <q1@example.com> <s1@exempel.se>",
+    'Content-Type: multipart/mixed; boundary="B"', "", "--B", "Content-Type: text/plain; charset=utf-8", "",
+    "Tack! Här är en bild på felet. Ring mig på 070-123 45 67, personnummer 850312-1234.", "--B",
+    'Content-Type: image/png; name="fel.png"', 'Content-Disposition: attachment; filename="fel.png"', "Content-Transfer-Encoding: base64", "", png, "--B--", "",
+  ].join("\r\n"));
+
+  const calls = [];
+  const ai = {
+    beta: { messages: { async create(req) {
+      calls.push(req);
+      const sorting = req.output_config.format.schema.properties.svar_behovs;
+      const text = sorting
+        ? JSON.stringify(/Kvitto/.test(JSON.stringify(req.messages)) ? { svar_behovs: false, kategori: "kvitto", skal: "Ett kvitto." } : { svar_behovs: true, kategori: "byte", skal: "Fråga." })
+        : JSON.stringify({ atgard: "utkast", kategori: "byte av kurs", svar: "Hej Anna :)\n\nJag kollar på bilden.", skal: "Tråden." });
+      return { model: req.model, stop_reason: "end_turn", usage: { input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 5 }, content: [{ type: "text", text }] };
+    } } },
+  };
+  const stats = await run({ env, ai, log: () => {} });
+  assert.deepEqual({ nya: stats.nya, utkast: stats.utkast, hoppade: stats.hoppade }, { nya: 2, utkast: 1, hoppade: 1 });
+  assert.deepEqual(stats.skal, { "sorteringen: inget svar väntas": 1 });
+
+  // Two sorting calls with Haiku (no fallbacks), one draft with the big model.
+  const sorts = calls.filter((c) => c.output_config.format.schema.properties.svar_behovs);
+  const draft = calls.find((c) => !c.output_config.format.schema.properties.svar_behovs);
+  assert.equal(sorts.length, 2);
+  assert.equal(sorts[0].model, "claude-haiku-5-5");
+  assert.equal(sorts[0].fallbacks, undefined);
+  assert.equal(draft.fallbacks, "default");
+
+  // The draft sees the thread from the archive, the screenshot, and no phone or personnummer.
+  const blocks = draft.messages[0].content;
+  assert.equal(blocks[0].type, "image");
+  assert.equal(blocks[0].source.media_type, "image/png");
+  const text = blocks.at(-1).text;
+  assert.match(text, /Tidigare mejl i samma ärende, äldst först:\n\n<kunden_skrev>\n[\s\S]*Kan jag byta från balett till salsa[\s\S]*<vi_skrev>\n[\s\S]*Det går bra att byta kurs/);
+  assert.match(text, /Bilagor \(bifogade nedan\): fel\.png/);
+  assert.match(text, /Ring mig på \[telefon\], personnummer \[personnummer\]\./);
+  assert.doesNotMatch(text, /070-123|850312/);
+
+  // Usage per model is counted and saved for the report.
+  assert.deepEqual(Object.keys(stats.forbrukning).sort(), ["claude-haiku-5-5", "claude-sonnet-5-5"]);
+  assert.equal(stats.forbrukning["claude-haiku-5-5"].anrop, 2);
+  const db = await open(env);
+  t.after(() => db.close());
+  const rows = await db.query("SELECT modell, anrop, in_tok FROM forbrukning ORDER BY modell");
+  assert.deepEqual(rows.map((r) => [r.modell, r.anrop, r.in_tok]), [["claude-haiku-5-5", 2, 200], ["claude-sonnet-5-5", 1, 100]]);
+  assert.match(summary(stats), /Anrop till Claude:\n- claude-haiku-5-5: 2\n- claude-sonnet-5-5: 1/);
+});
+
+test("mallar hamnar i underlaget, och gamla mejl rensas efter lagringstiden", async (t) => {
+  const { env, client } = await setup(t);
+  const { mkdir, writeFile } = await import("node:fs/promises");
+  await mkdir(env.MEJL_MALLAR, { recursive: true });
+  await writeFile(path.join(env.MEJL_MALLAR, "friskvard.md"), "# Friskvård\nVi tar emot Epassi. Välj faktura när du bokar.");
+  const { knowledge } = await import("../lib/kunskap.js");
+  const k = await knowledge(env);
+  assert.match(k.text, /# Mallar\n[\s\S]*<mall fil="friskvard.md">\n# Friskvård\nVi tar emot Epassi/);
+  assert.equal(k.regler, "## Ton\n- Hälsa med Hej.");
+
+  // The fixture mail is from October 2026: with a retention of one day, everything old goes.
+  await importAll({ env, log: () => {} });
+  env.MEJL_SPARA_DAGAR = "1";
+  const stats = await run({ env, ai: fakeAi({}), log: () => {} });
+  assert.equal(stats.rensade, 5);
+  const db = await open(env);
+  t.after(() => db.close());
+  assert.equal((await db.query("SELECT COUNT(*) AS n FROM mejl"))[0].n, 0);
+  assert.equal((await db.query("SELECT COUNT(*) AS n FROM mejl_fts"))[0].n, 0);
+  // Once a day only.
+  assert.equal((await run({ env, ai: fakeAi({}), log: () => {} })).rensade, 0);
+});
+
+test("kontrollen: bockar för det som fungerar, kryss för det som saknas, aldrig några värden", async (t) => {
+  const { env } = await setup(t);
+  const { check } = await import("../kontroll.mjs");
+  const ai = { models: { async retrieve(m) { if (m === "claude-haiku-5-5") { const e = new Error("not found"); e.status = 404; throw e; } return { id: m }; } } };
+  const log = [];
+  const { failed } = await check({ env: { ...env, MEJL_SORTERA_MODELL: "claude-haiku-5-5", MEJL_SIGNATUR_FIL: "/finns/inte" }, ai, log: (l) => log.push(l) });
+  const text = log.join("\n");
+  assert.match(text, /^✗ Secrets saknas: ANTHROPIC_API_KEY, MEJL_D1_DATABASE_ID, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN$/m);
+  assert.match(text, /^✓ Inloggningen i brevlådan fungerar$/m);
+  assert.match(text, /^✓ Skickat: INBOX\.Sent$/m);
+  assert.match(text, /^✓ Utkasten läggs i: INBOX\.Drafts\./m);
+  assert.match(text, /^✓ Databasen svarar \(lokal\), arkivet har 0 mejl$/m);
+  assert.match(text, /^! Ingen D1-databas/m);
+  assert.match(text, /^✓ Claude: nyckeln fungerar och modellen claude-sonnet-5-5 finns$/m);
+  assert.match(text, /^✗ Claude, modellen claude-haiku-5-5: not found$/m);
+  assert.match(text, /^! Ingen signatur/m);
+  assert.equal(failed, 2);
+  assert.ok(!text.includes("testpass"), "lösenordet syns aldrig");
 });

@@ -22,9 +22,9 @@ on:
   workflow_dispatch:
     inputs:
       lage:
-        description: "kor: nya mejl får utkast. importera: läs in historiken till arkivet. prov: importera till en tillfällig databas på GitHub, utan Cloudflare, och skriv utkast till de senaste mejlen i inkorgen. mappar: visa brevlådans mappar och vilka som läses, utan att läsa några mejl. rapport: lägg veckorapporten i inkorgen nu. testutkast: lägg ett testutkast i varje utkastmapp."
+        description: "kor: nya mejl får utkast. importera: läs in historiken till arkivet. prov: importera till en tillfällig databas på GitHub, utan Cloudflare, och skriv utkast till de senaste mejlen i inkorgen. mappar: visa brevlådans mappar och vilka som läses, utan att läsa några mejl. rapport: lägg veckorapporten i inkorgen nu. testutkast: lägg ett testutkast i varje utkastmapp. kontroll: kontrollera att allt är på plats."
         type: choice
-        options: [kor, importera, prov, mappar, rapport, testutkast]
+        options: [kontroll, kor, importera, prov, mappar, rapport, testutkast]
         default: kor
       sedan:
         description: "Bara för importera och prov: läs mejl från och med detta datum (2024-01-01). Tomt är allt."
@@ -74,13 +74,15 @@ jobs:
       MEJL_FRAN: ${{ vars.MEJL_FRAN }}
       MEJL_EGNA: ${{ vars.MEJL_EGNA }}
       MEJL_MAX: ${{ vars.MEJL_MAX || 30 }}
+      MEJL_SORTERA_MODELL: ${{ vars.MEJL_SORTERA_MODELL }}
+      MEJL_SPARA_DAGAR: ${{ vars.MEJL_SPARA_DAGAR || 730 }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with: { node-version: 22, cache: npm, cache-dependency-path: package-lock.json }
       - run: npm ci --omit=dev
       - name: Kontrollera att databasen är inställd
-        if: inputs.lage != 'prov' && inputs.lage != 'mappar' && inputs.lage != 'testutkast'
+        if: inputs.lage != 'prov' && inputs.lage != 'mappar' && inputs.lage != 'testutkast' && inputs.lage != 'kontroll'
         # Without it the archive would land in a file on the runner and vanish with it.
         run: |
           if [ -z "$MEJL_D1_DATABASE_ID" ]; then echo "MEJL_D1_DATABASE_ID saknas, se README.md"; exit 1; fi
@@ -90,6 +92,9 @@ jobs:
           SEDAN: ${{ inputs.sedan }}
         run: |
           if [ -n "$SEDAN" ]; then node importera.mjs --sedan "$SEDAN"; else node importera.mjs; fi
+      - name: Kontroll
+        if: github.event_name == 'workflow_dispatch' && inputs.lage == 'kontroll'
+        run: node kontroll.mjs
       - name: Testutkast
         # One test draft in each drafts folder, to see which one the mail programs use.
         if: github.event_name == 'workflow_dispatch' && inputs.lage == 'testutkast'

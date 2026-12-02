@@ -35,7 +35,9 @@ Fråga efter, och notera i `docs/installation.md` (skapa filen, inga hemligheter
 
 ## Steg 2: Cloudflare, Anthropic och secrets
 
-Led användaren genom README, steg 2 till 6. Kontrollera:
+Led användaren genom README, steg 2 till 6. Kan användaren köra kommandon på sin dator: låt
+dem köra `node uppsattning.mjs` i stället för att klistra in secrets och variabler för hand.
+Kör sedan läget `kontroll` och gå igenom raderna: ✗ måste rättas, ! bör rättas. Kontrollera:
 - D1-databasen skapas med jurisdiktion EU.
 - Cloudflare-nyckeln har bara Account, D1, Edit.
 - Variablerna läggs under fliken **Variables**, inte Secrets. Flödet läser `vars.*` och
@@ -53,9 +55,10 @@ Be användaren köra läget `mappar` och läs listan. Föreslå `MEJL_UTESLUT`:
 - Skickat-mappar (Sent, Sent Items, Skickat) räknas som svar och ska vara med.
 Kontrollera med en ny körning av `mappar` att listan stämmer när variabeln är satt.
 
-## Steg 4: Kunskapen
+## Steg 4: Kunskapen och mallarna
 
-Fyll i `kunskap/verksamhet.md` med användaren. Hämta från deras webbplats om du kan läsa den,
+Fyll i `kunskap/verksamhet.md` med användaren. Har den som sköter mejlen färdiga texter för
+vanliga frågor: lägg varje i `mallar/` (en fil per ämne, ordagrant). Hämta från deras webbplats om du kan läsa den,
 men bara det som står där, och ange sidan. Det som saknas blir `[[FRÅGA: ...]]`.
 
 ## Steg 5: Förmågekartan (om de har en tjänst eller app)
