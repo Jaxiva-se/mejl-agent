@@ -1,0 +1,28 @@
+# Utlösaren och adminsidan. Publiceras av .github/workflows/utlosare.yml, eller för hand:
+#   npx wrangler deploy --config utlosare/wrangler.toml
+# Secrets (sätts med wrangler secret put, aldrig här): GITHUB_TOKEN, NYCKEL.
+name = "mejlagenten"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[triggers]
+# Every hour at minute 13, all day in UTC. The worker itself starts a run only within TIMMAR in
+# Swedish time, so summer time needs no change here. Monday 06:23 UTC is the weekly report,
+# which still runs on GitHub's own schedule.
+crons = ["13 * * * *"]
+
+[vars]
+REPO = "ÄGARE/REPO"
+GREN = "main"
+TIMMAR = "9-17"
+# "true" to start runs. The workflow also needs the variable MEJL_AGENT = true.
+PA = "false"
+# One row per mailbox: the name shown on the admin page and the D1 binding below.
+BREVLADOR = '[{"namn":"standard","d1":"DB_STANDARD"}]'
+
+# The mailbox's database, read only from the admin page. One block per mailbox.
+[[d1_databases]]
+binding = "DB_STANDARD"
+database_name = "DATABASENS-NAMN"
+database_id = "DATABASENS-ID"

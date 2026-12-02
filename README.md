@@ -143,6 +143,7 @@ med utkast och lärdomar från samma tid.
 | `CLAUDE_MODEL` | `claude-sonnet-5-5` | Modellen som skriver |
 | `MEJL_SORTERA_MODELL` | `claude-haiku-5-5` | Modellen som sorterar bort det som inte väntar på svar. `av` stänger av steget |
 | `MEJL_SPARA_DAGAR` | `730` | Hur länge mejlen sparas i arkivet |
+| `MEJL_UTLOSARE` | (av) | `true` när utlösaren startar körningarna. GitHubs schema kör då bara veckorapporten |
 
 ## Bra att veta
 
@@ -160,8 +161,60 @@ med utkast och lärdomar från samma tid.
   utkastmappar (ofta Drafts och Utkast): kör läget `testutkast` och kontrollera att alla
   e-postprogram använder samma.
 - **GitHub kör schemat oregelbundet**, ibland bara några gånger per dygn. Med `MEJL_MAX` 30
-  hinner varje körning ändå med det som kommit in.
+  hinner varje körning ändå med det som kommit in. Utlösaren (nedan) kör på minuten.
 - **Använd en databas per brevlåda.** Bokmärkena i databasen hör till en brevlåda.
+
+## Flera brevlådor
+
+En installation kan sköta flera brevlådor. Varje brevlåda får en mapp under `brevlador/`:
+
+```
+brevlador/info/brevlada.json
+brevlador/info/kunskap/verksamhet.md
+brevlador/info/mallar/
+brevlador/info/regler.md
+brevlador/info/signatur.txt
+```
+
+`brevlada.json` har inställningarna som annars är variabler:
+
+```json
+{ "prefix": "INFO", "aktiv": true, "fran": "Företaget <info@er-doman.se>", "uteslut": "Löner, Ansökningar", "max": 30 }
+```
+
+Fälten: `prefix` (obligatoriskt, versaler), `aktiv`, `fran`, `uteslut`, `max`, `utkastmapp`,
+`skickatmapp`, `egna`, `rapport_svar`, `spara_dagar`. Secrets får prefixet framför:
+`INFO_IMAP_HOST`, `INFO_IMAP_USER`, `INFO_IMAP_PASSWORD`, `INFO_D1_DATABASE_ID` och, om
+brevlådan har ett eget Cloudflare-konto, `INFO_CLOUDFLARE_API_TOKEN`. `ANTHROPIC_API_KEY` och
+`CLOUDFLARE_ACCOUNT_ID` delas. Varje brevlåda har en egen databas.
+
+Utan `brevlador/` är repot självt en brevlåda, med prefixet `MEJL` och variablerna ovan. Fältet
+brevlada i Run workflow kör bara en av dem. Högst två körs samtidigt.
+
+## Utlösaren och adminsidan
+
+GitHubs schema hoppar ofta över körningar. Utlösaren är en liten Cloudflare Worker
+(`utlosare/`) som startar körningen varje timme inom arbetstiden i svensk tid, också på
+sommartid. Den visar också en adminsida med veckans utkast, överhoppade, fel, träffsäkerhet,
+kostnad och de senaste körningarna, per brevlåda. Bara antal, aldrig mejl.
+
+1. Skapa en fine-grained token på GitHub (Settings, Developer settings) med bara det här repot
+   och **Actions: Read and write**.
+2. Fyll i `utlosare/wrangler.toml`: `REPO`, och en `[[d1_databases]]` per brevlåda med en rad i
+   `BREVLADOR`. Låt `PA` vara `"false"` tills allt är på plats.
+3. Lägg två secrets i workern (i terminalen, eller under Workers, mejlagenten, Settings,
+   Variables and Secrets i Cloudflare):
+   `npx wrangler secret put GITHUB_TOKEN --config utlosare/wrangler.toml` och
+   `npx wrangler secret put NYCKEL --config utlosare/wrangler.toml` (en lång slumpad nyckel för
+   adminsidan).
+4. Repots `CLOUDFLARE_API_TOKEN` behöver **Workers Scripts: Edit** och **D1: Read**. Kör
+   Actions, Utlösaren, Run workflow.
+5. Sätt `PA = "true"` och variabeln `MEJL_UTLOSARE` = `true` i repot. Då kör GitHubs eget schema
+   bara veckorapporten, så att körningarna inte blir dubbla.
+6. Adminsidan: `https://mejlagenten.<ert-konto>.workers.dev/?nyckel=...`.
+
+**Larm:** stannar en körning lägger flödet ett kort mejl i inkorgen med länken till körningen
+(`larm.mjs`). Går brevlådan inte att nå kommer larmet inte fram; då mejlar GitHub repots ägare.
 
 ## Köra lokalt
 

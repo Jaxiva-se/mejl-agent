@@ -35,6 +35,10 @@ Fråga efter, och notera i `docs/installation.md` (skapa filen, inga hemligheter
 
 ## Steg 2: Cloudflare, Anthropic och secrets
 
+Ska installationen sköta mer än en brevlåda: gör en mapp per brevlåda under `brevlador/` (README,
+Flera brevlådor) och ge secrets brevlådans prefix. Kunskap, mallar, regler och signatur ligger
+då i brevlådans mapp, och varje steg nedan görs per brevlåda (fältet brevlada i Run workflow).
+
 Led användaren genom README, steg 2 till 6. Kan användaren köra kommandon på sin dator: låt
 dem köra `node uppsattning.mjs` i stället för att klistra in secrets och variabler för hand.
 Kör sedan läget `kontroll` och gå igenom raderna: ✗ måste rättas, ! bör rättas. Kontrollera:
@@ -151,7 +155,9 @@ serverns utkastmapp, eller sätt `MEJL_UTKASTMAPP` till den mapp hon använder m
 - Be användaren berätta för den som sköter mejlen: utkasten finns i Utkast, leta efter
   `[[FRÅGA: ...]]` i varje utkast, flagga trådar du vill sköta själv, inget skickas automatiskt,
   och svara på veckorapporten med numren på de regler du vill ha.
-- Följ upp dagen efter: har schemat kört, hur många utkast, några fel?
+- Sätt upp utlösaren och adminsidan (README, Utlösaren och adminsidan). GitHubs schema hoppar
+  ofta över körningar; utlösaren gör inte det. Glöm inte `MEJL_UTLOSARE` = `true` efteråt.
+- Följ upp dagen efter på adminsidan: har den kört, hur många utkast, några fel?
 
 ## När något går fel
 
@@ -164,5 +170,8 @@ serverns utkastmapp, eller sätt `MEJL_UTKASTMAPP` till den mapp hon använder m
 | Skicka fungerar inte på ett utkast | Utkastet ligger i en mapp programmet inte räknar som utkast | Ta bort `MEJL_UTKASTMAPP`, kör `testutkast` |
 | Signaturen hamnar under kundens mejl | Den lades till för hand i programmet | Skriv den i `signatur.txt`, så hamnar den under svaret |
 | Schemalagda körningar syns inte | GitHub kör inte schemat än, eller `MEJL_AGENT` är inte exakt `true` | Kontrollera variabeln, kör `kor` för hand under tiden |
+| Mejlet "Mejlagenten stannade" i inkorgen | En körning misslyckades | Öppna länken i mejlet och läs loggen |
+| Utlösaren startar inget | `PA` är inte `"true"`, eller token saknar Actions: Read and write | Kontrollera wrangler.toml och tokenen, se adminsidans körningar |
+| `MEJL_IMAP_HOST saknas` för en brevlåda under brevlador/ | Secrets saknar brevlådans prefix | Lägg dem med prefixet från brevlada.json |
 | `Frågor med svar i arkivet: 0` | Frågorna ligger i olästa mappar | Kör `mappar`, kontrollera `MEJL_UTESLUT` |
 | Spara nya regler stoppas | `main` är skyddad | Ge Actions skrivrätt, eller lägg in reglerna för hand |

@@ -60,3 +60,23 @@ test("rapporten visar träffsäkerhet med veckorna innan, och kostnad", async ()
   assert.match(text, /TRÄFFSÄKERHET\n- 60 % av utkasten skickades nästan som de var \(6 av 10 som jämförts\)\n- Veckorna innan, senaste först: 40 %, 25 %/);
   assert.match(text, /KOSTNAD\n- Uppskattat 0,42 dollar för 26 anrop till Claude/);
 });
+
+test("brevlådorna: standard utan mappar, annars en per mapp med eget prefix", async () => {
+  const { mailboxes } = await import("../brevlador.mjs");
+  const { mkdtemp, mkdir, writeFile } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const path = (await import("node:path")).default;
+  const root = await mkdtemp(path.join(tmpdir(), "brevlador-"));
+  assert.deepEqual(await mailboxes({ root, env: { MEJL_FRAN: "A <a@x.se>", MEJL_MAX: "30" } }), [
+    { namn: "standard", dir: ".", prefix: "MEJL", aktiv: true, fran: "A <a@x.se>", uteslut: "", max: "30", utkastmapp: "", skickatmapp: "", egna: "", rapport_svar: "", spara_dagar: "" },
+  ]);
+  await mkdir(path.join(root, "brevlador", "udc"), { recursive: true });
+  await mkdir(path.join(root, "brevlador", "vilande"), { recursive: true });
+  await writeFile(path.join(root, "brevlador", "udc", "brevlada.json"), JSON.stringify({ prefix: "UDC", fran: "UDC <info@udc.se>", max: 30, uteslut: "Löner" }));
+  await writeFile(path.join(root, "brevlador", "vilande", "brevlada.json"), JSON.stringify({ prefix: "VILA", aktiv: false }));
+  const list = await mailboxes({ root, env: { MEJL_FRAN: "ska inte användas" } });
+  assert.deepEqual(list.map((b) => [b.namn, b.dir, b.prefix, b.fran, b.max, b.uteslut]), [["udc", "brevlador/udc", "UDC", "UDC <info@udc.se>", "30", "Löner"]]);
+  assert.equal((await mailboxes({ root, only: "vilande" }))[0].namn, "vilande", "en vilande kan köras för hand");
+  await writeFile(path.join(root, "brevlador", "udc", "brevlada.json"), JSON.stringify({ prefix: "udc-1" }));
+  await assert.rejects(mailboxes({ root }), /prefix ska vara VERSALER/);
+});
