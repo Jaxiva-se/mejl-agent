@@ -129,6 +129,7 @@ med utkast och lärdomar från samma tid.
 | `kor` | En vanlig körning |
 | `rapport` | Lägger veckorapporten i inkorgen nu |
 | `testutkast` | Lägger ett testutkast i varje utkastmapp, så syns vilken e-postprogrammen använder |
+| `provbank` | Låter agenten svara på gamla frågor ur arkivet (fältet antal, standard 100) och jämför med det som skickades. Kör före och efter en ändring i regler eller kunskap. Kostar ett anrop per fråga; körningen visar vad den kostade |
 
 ## Inställningar (variabler, alla valfria)
 

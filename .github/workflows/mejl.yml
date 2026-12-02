@@ -27,12 +27,15 @@ on:
   workflow_dispatch:
     inputs:
       lage:
-        description: "kor: nya mejl får utkast. importera: läs in historiken till arkivet. prov: importera till en tillfällig databas på GitHub, utan Cloudflare, och skriv utkast till de senaste mejlen i inkorgen. mappar: visa brevlådans mappar och vilka som läses, utan att läsa några mejl. rapport: lägg veckorapporten i inkorgen nu. testutkast: lägg ett testutkast i varje utkastmapp. kontroll: kontrollera att allt är på plats."
+        description: "kor: nya mejl får utkast. importera: läs in historiken till arkivet. prov: importera till en tillfällig databas på GitHub, utan Cloudflare, och skriv utkast till de senaste mejlen i inkorgen. mappar: visa brevlådans mappar och vilka som läses, utan att läsa några mejl. rapport: lägg veckorapporten i inkorgen nu. testutkast: lägg ett testutkast i varje utkastmapp. kontroll: kontrollera att allt är på plats. provbank: låt agenten svara på gamla frågor och jämför med det som skickades (kostar ett anrop per fråga)."
         type: choice
-        options: [kontroll, kor, importera, prov, mappar, rapport, testutkast]
+        options: [kontroll, kor, importera, prov, mappar, rapport, testutkast, provbank]
         default: kor
       brevlada:
         description: "Bara en brevlåda (namnet på mappen under brevlador/). Tomt är alla."
+        required: false
+      antal:
+        description: "Bara för provbank: hur många gamla frågor (standard 100)."
         required: false
       sedan:
         description: "Bara för importera och prov: läs mejl från och med detta datum (2024-01-01). Tomt är allt."
@@ -176,6 +179,11 @@ jobs:
           done
           echo "Reglerna gick inte att spara i repot. De står i körningens sammanfattning."
           exit 1
+      - name: Provbänken
+        if: github.event_name == 'workflow_dispatch' && inputs.lage == 'provbank'
+        env:
+          MEJL_PROVBANK_ANTAL: ${{ inputs.antal || 100 }}
+        run: node provbank.mjs
       - name: Veckorapport
         if: (github.event_name == 'schedule' && github.event.schedule == '23 6 * * 1') || inputs.lage == 'rapport'
         run: node rapport.mjs

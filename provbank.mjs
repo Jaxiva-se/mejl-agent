@@ -1,0 +1,115 @@
+#!/usr/bin/env node
+/*
+  Provbänken: tar gamla frågor ur arkivet som kontoret har svarat på, låter agenten skriva ett
+  utkast till var och en som om de kom i dag, och jämför med svaret som faktiskt skickades.
+  Agenten får bara se det som fanns innan svaret skickades: tidigare svar som är äldre, och
+  aldrig frågans eget svar. Kunskapen och reglerna är dagens, så en fråga om något som har
+  ändrats sedan dess kan få ett annat (och riktigt) svar.
+
+  Kör den före och efter en ändring i regler, kunskap eller modell för att se om det blev
+  bättre. Samma urval används varje gång (frågorna väljs med ett fast frö), så skillnaden beror
+  på ändringen och inte på frågorna.
+
+  Kostar ett anrop till Claude per fråga (standard 100). Resultatet sparas i tabellen provbank,
+  och loggen visar bara antal och andelar.
+
+    node provbank.mjs [--antal 100]
+
+  Miljö som kor.mjs.
+*/
+import { appendFile } from "node:fs/promises";
+import { getState, open, saveUsage, setState, similarAnswered, threadMails } from "./lib/db.js";
+import { knowledge } from "./lib/kunskap.js";
+import { grad, likhet } from "./lib/larande.js";
+import { ftsQuery } from "./lib/text.js";
+import { anthropic, writeDraft } from "./lib/utkast.js";
+import { takeUsage } from "./lib/claude.js";
+import { cost } from "./lib/priser.js";
+
+/** Answered customer questions, the same selection each time for the same archive. */
+export async function sample(db, { antal = 100 } = {}) {
+  // A fixed order that looks random: by a hash of the id, not by the date or the folder.
+  return db.query(
+    `SELECT f.message_id AS message_id, f.svar_pa AS svar_pa, f.amne AS amne, f.datum AS datum, f.text AS text,
+            (SELECT s.text FROM mejl s WHERE s.svar_pa = f.message_id AND s.riktning = 'ut' ORDER BY s.datum LIMIT 1) AS svar,
+            (SELECT s.datum FROM mejl s WHERE s.svar_pa = f.message_id AND s.riktning = 'ut' ORDER BY s.datum LIMIT 1) AS svar_datum
+       FROM mejl f
+      WHERE f.riktning = 'in' AND length(f.text) > 40
+        AND EXISTS (SELECT 1 FROM mejl s WHERE s.svar_pa = f.message_id AND s.riktning = 'ut' AND length(s.text) > 20)
+      ORDER BY (f.id * 2654435761) % 4294967296
+      LIMIT ?`,
+    [antal],
+  );
+}
+
+export async function bench({ env = process.env, ai, antal = 100, now = new Date(), log = console.log } = {}) {
+  const model = env.CLAUDE_MODEL || "claude-sonnet-5-5";
+  const db = await open(env);
+  const korning = now.toISOString();
+  const stats = { korning, antal: 0, fel: 0, grader: {}, summa: 0, missat: 0 };
+  try {
+    const kunskap = await knowledge(env);
+    const client = ai ?? anthropic(env);
+    for (const q of await sample(db, { antal })) {
+      // Questions taken from quotes have no date of their own: the answer's date stands in.
+      const datum = q.datum || q.svar_datum;
+      const mejl = { messageId: q.message_id, amne: q.amne, datum, helText: q.text, text: q.text, franNamn: "", bilagor: [] };
+      try {
+        const tidigare = await similarAnswered(db, ftsQuery(`${q.amne} ${q.text}`), { notMessageId: q.message_id, fore: q.svar_datum });
+        const trad = (await threadMails(db, [q.svar_pa])).filter((t) => t.datum && t.datum < datum);
+        const svar = await writeDraft({ client, model, kunskap, mejl, tidigare, trad });
+        const l = svar.atgard === "utkast" ? likhet(svar.svar, q.svar) : 0;
+        const g = grad({ atgard: svar.atgard, likhet: l });
+        await db.query(
+          `INSERT INTO provbank (korning, message_id, kategori, atgard, likhet, grad, utkast, modell) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [korning, q.message_id, svar.kategori, svar.atgard, l, g, svar.svar, model],
+        );
+        stats.antal++;
+        stats.summa += l;
+        stats.grader[g] = (stats.grader[g] ?? 0) + 1;
+      } catch (e) {
+        stats.fel++;
+        log(`En fråga gick inte att prova: ${e.message}`);
+      }
+    }
+    const usage = takeUsage();
+    await saveUsage(db, korning.slice(0, 10), usage);
+    stats.kostnad = cost(usage).dollar;
+    stats.medel = stats.antal ? Math.round((100 * stats.summa) / stats.antal) : 0;
+    const forra = JSON.parse((await getState(db, "provbank:senaste")) || "null");
+    await setState(db, "provbank:senaste", JSON.stringify({ korning, medel: stats.medel, antal: stats.antal, grader: stats.grader }));
+    const text = benchText(stats, forra);
+    log(text);
+    if (env.GITHUB_STEP_SUMMARY) await appendFile(env.GITHUB_STEP_SUMMARY, `${text}\n`);
+    return stats;
+  } finally {
+    await db.close();
+  }
+}
+
+const pct = (n, of) => (of ? `${Math.round((100 * n) / of)} %` : "0 %");
+
+export function benchText(s, forra) {
+  const order = ["skickat nästan som det var", "ändrat", "omskrivet", "missat svar"];
+  const lines = [
+    `### Provbänken: ${s.antal} gamla frågor`,
+    "",
+    `Likhet med det skickade svaret i snitt: ${s.medel} %${forra ? ` (förra gången ${forra.medel} % på ${forra.antal} frågor)` : ""}.`,
+    "",
+    ...order.map((g) => `- ${g}: ${s.grader[g] ?? 0} (${pct(s.grader[g] ?? 0, s.antal)})`),
+    "",
+    `Uppskattad kostnad: ${s.kostnad.toFixed(2).replace(".", ",")} dollar.${s.fel ? ` ${s.fel} frågor gick inte att prova.` : ""}`,
+    "",
+    "Likheten räknar ord i samma ordning, så ett bra svar med andra ord får lågt. Jämför körningar med varandra, inte med 100 %. Utkasten finns i tabellen provbank.",
+  ];
+  return lines.join("\n");
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const i = process.argv.indexOf("--antal");
+  const antal = Math.max(1, Math.min(500, Number(i > 0 ? process.argv[i + 1] : process.env.MEJL_PROVBANK_ANTAL) || 100));
+  bench({ antal }).catch((e) => {
+    console.error(`Provbänken stannade: ${e.message}`);
+    process.exit(1);
+  });
+}

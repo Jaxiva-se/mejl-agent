@@ -1,0 +1,56 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { open, saveMail } from "../lib/db.js";
+import { bench, benchText } from "../provbank.mjs";
+
+function fakeAi(answer) {
+  const calls = [];
+  return {
+    calls,
+    beta: { messages: { async create(req) { calls.push(req); return { stop_reason: "end_turn", model: req.model, usage: { input_tokens: 1000, output_tokens: 100 }, content: [{ type: "text", text: JSON.stringify(answer(req)) }] }; } } },
+  };
+}
+
+const mail = (id, riktning, datum, text, svarPa = "") => ({ messageId: id, svarPa, riktning, mapp: riktning === "in" ? "INBOX" : "Sent", uid: 1, fran: "x", till: "y", amne: "Byte av kurs", datum, text });
+
+test("provbänken visar aldrig frågans eget svar eller senare svar, och sparar resultatet", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "provbank-"));
+  const env = { MEJL_DB: path.join(dir, "a.sqlite"), MEJL_KUNSKAP: dir, MEJL_REGLER: path.join(dir, "r.md"), MEJL_MALLAR: dir, MEJL_KALLOR: path.join(dir, "k.txt") };
+  await writeFile(path.join(dir, "v.md"), "# Exempelbolaget\n");
+  const db = await open(env);
+  await saveMail(db, [
+    mail("<q1>", "in", "2025-01-10T10:00:00Z", "Hej, kan jag byta kurs från salsa till bachata nu i vår?"),
+    mail("<a1>", "ut", "2025-01-11T10:00:00Z", "Hej! Ja, du kan byta kurs i mån av plats. Vänliga hälsningar", "<q1>"),
+    mail("<q2>", "in", "2025-03-10T10:00:00Z", "Hej, går det att byta kurs från salsa till zouk?"),
+    mail("<a2>", "ut", "2025-03-11T10:00:00Z", "Hej! Byte går bra i mån av plats, säg vilken grupp. Vänliga hälsningar", "<q2>"),
+  ]);
+  await db.close();
+  const ai = fakeAi(() => ({ atgard: "utkast", kategori: "byte av kurs", svar: "Hej! Ja, du kan byta kurs i mån av plats. Vänliga hälsningar", skal: "Tidigare svar." }));
+  const lines = [];
+  const s = await bench({ env, ai, antal: 10, log: (l) => lines.push(l) });
+  assert.equal(s.antal, 2);
+  const prompts = ai.calls.map((c) => JSON.stringify(c.messages));
+  const forQ1 = prompts.find((p) => p.includes("bachata nu i vår") && p.includes("Mejlet som ska besvaras") && p.indexOf("bachata nu i vår") > p.indexOf("Mejlet som ska besvaras"));
+  const forQ2 = prompts.find((p) => p.indexOf("till zouk") > p.indexOf("Mejlet som ska besvaras"));
+  // q1 is the oldest: nothing earlier to lean on, and never its own answer.
+  assert.match(forQ1, /Inga liknande frågor/);
+  // q2 may see q1 and its answer, which were sent before, but not its own answer.
+  assert.match(forQ2, /bachata nu i vår/);
+  assert.doesNotMatch(forQ2, /säg vilken grupp/);
+  const db2 = await open(env);
+  const rows = await db2.query("SELECT message_id, grad FROM provbank ORDER BY message_id");
+  await db2.close();
+  assert.equal(rows.length, 2);
+  assert.ok(rows.some((r) => r.grad === "skickat nästan som det var"));
+  assert.match(lines.join("\n"), /Provbänken: 2 gamla frågor/);
+});
+
+test("provbänkens text jämför med förra gången", () => {
+  const t = benchText({ antal: 4, medel: 61, grader: { "ändrat": 3, "missat svar": 1 }, kostnad: 0.5, fel: 0 }, { medel: 55, antal: 4 });
+  assert.match(t, /61 % \(förra gången 55 % på 4 frågor\)/);
+  assert.match(t, /- ändrat: 3 \(75 %\)/);
+  assert.match(t, /0,50 dollar/);
+});
