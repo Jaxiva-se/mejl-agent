@@ -107,6 +107,7 @@ jobs:
       MEJL_REGLER: ${{ matrix.b.dir }}/regler.md
       MEJL_MALLAR: ${{ matrix.b.dir }}/mallar
       MEJL_SIGNATUR_FIL: ${{ matrix.b.dir }}/signatur.txt
+      MEJL_KALLOR: ${{ matrix.b.dir }}/kallor.txt
       # Settings from brevlada.json, or from the variables for the standard mailbox.
       MEJL_FRAN: ${{ matrix.b.fran }}
       MEJL_UTESLUT: ${{ matrix.b.uteslut }}

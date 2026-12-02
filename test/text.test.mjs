@@ -113,3 +113,27 @@ test("signaturen hamnar mellan svaret och citatet, och utelämnas när den sakna
   const without = (await composeReply({ fran: "info@exempel.se", mejl, svar: "Hej", signatur: "  \n" })).toString();
   assert.match((await parseMail(without, { mapp: "x", uid: 3, riktning: "ut" })).helText, /^Hej\n\nKim skrev:/);
 });
+
+test("källor på webben blir kunskap med adressen, och en trasig sida stoppar inget", async () => {
+  const { knowledge, pageText } = await import("../lib/kunskap.js");
+  const { mkdtemp, writeFile } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const path = (await import("node:path")).default;
+  const dir = await mkdtemp(path.join(tmpdir(), "kallor-"));
+  await writeFile(path.join(dir, "kallor.txt"), "# kommentar\nhttps://x.se/kurser.md\nhttps://x.se/borta\nhttps://x.se/om\n");
+  const pages = {
+    "https://x.se/kurser.md": { ok: true, type: "text/markdown", body: "# Kurser\n\nSalsa måndagar." },
+    "https://x.se/om": { ok: true, type: "text/html", body: "<html><nav>Meny</nav><p>Vi finns&nbsp;i Uppsala.</p><script>x()</script></html>" },
+  };
+  const fetchImpl = async (url) => {
+    const p = pages[url];
+    if (!p) return { ok: false, status: 404 };
+    return { ok: true, status: 200, headers: { get: () => p.type }, text: async () => p.body };
+  };
+  const k = await knowledge({ MEJL_KUNSKAP: dir, MEJL_REGLER: path.join(dir, "r.md"), MEJL_MALLAR: dir, MEJL_KALLOR: path.join(dir, "kallor.txt") }, { fetchImpl });
+  assert.match(k.text, /<sida url="https:\/\/x.se\/kurser.md">\n# Kurser\n\nSalsa måndagar./);
+  assert.match(k.text, /Vi finns i Uppsala./);
+  assert.doesNotMatch(k.text, /Meny|x\(\)/);
+  assert.deepEqual(k.kallor.map((c) => c.ok), [true, false, true]);
+  assert.equal(pageText("Bara text"), "Bara text");
+});

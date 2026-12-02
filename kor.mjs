@@ -125,6 +125,8 @@ export async function run({ env = process.env, ai, log = console.log } = {}) {
     const drafts = env.MEJL_UTKASTMAPP ? await ensureFolder(client, env.MEJL_UTKASTMAPP) : await findFolder(client, "\\Drafts");
     if (!drafts) throw new Error("Hittar ingen utkastmapp. Sätt MEJL_UTKASTMAPP.");
     const kunskap = await knowledge(env);
+    const missing = kunskap.kallor.filter((c) => !c.ok).length;
+    if (missing) log(`${missing} av ${kunskap.kallor.length} källor på webben gick inte att hämta. Utkasten skrivs utan dem.`);
     // The signature under every draft (signatur.txt in the repository root), if there is one.
     const signatur = await readFile(env.MEJL_SIGNATUR_FIL || path.join(path.dirname(fileURLToPath(import.meta.url)), "signatur.txt"), "utf8").catch(() => "");
     // Threads where a mail in the inbox is flagged are handled by a person: no drafts there.

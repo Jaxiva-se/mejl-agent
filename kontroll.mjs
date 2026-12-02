@@ -82,6 +82,10 @@ export async function check({ env = process.env, ai, log = console.log } = {}) {
   if (open_) warn(`Kunskapen och reglerna har ${open_} obesvarade [[FRÅGA]]. Agenten frågar granskaren där.`);
   else ok("Kunskapen har inga obesvarade frågor");
   if (!k.regler || !/^- /m.test(k.regler)) warn("regler.md har inga regler än");
+  for (const c of k.kallor) {
+    if (c.ok) ok(`Källan ${c.url} gick att hämta`);
+    else warn(`Källan ${c.url} gick inte att hämta (${c.fel})`);
+  }
 
   for (const r of rows) log(`${r.ok ? (r.varning ? "!" : "✓") : "✗"} ${r.text}`);
   const failed = rows.filter((r) => !r.ok).length;

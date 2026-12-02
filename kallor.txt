@@ -1,0 +1,6 @@
+# Sidor på er webbplats som agenten läser vid varje körning, en adress per rad.
+# Bäst är Markdown eller text: llms.txt, eller sidan med .md på slutet om sajten har det.
+# Bara era egna sidor: det som står här räknas som fakta.
+#
+# https://er-doman.se/llms.txt
+# https://er-doman.se/kurser.md

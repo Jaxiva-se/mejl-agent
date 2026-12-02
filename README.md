@@ -44,6 +44,8 @@ skickar.
 - **Förmågekartan:** `kunskap/tjanst.md`, vad kunden kan göra i er tjänst, skapad ur koden.
 - **Reglerna:** `regler.md`, det som inte står någon annanstans. Går före allt annat.
 - **Mallar:** färdiga svar per ämne i `mallar/` (se `mallar/README.md`).
+- **Webbplatsen:** sidorna i `kallor.txt` hämtas vid varje körning, så att till exempel en
+  kurslista eller prislista alltid är aktuell. Bäst är `llms.txt` eller sidor som Markdown.
 - **Tidigare svar** ur arkivet.
 
 ## Signaturen
@@ -174,6 +176,7 @@ brevlador/info/kunskap/verksamhet.md
 brevlador/info/mallar/
 brevlador/info/regler.md
 brevlador/info/signatur.txt
+brevlador/info/kallor.txt
 ```
 
 `brevlada.json` har inställningarna som annars är variabler:
