@@ -78,6 +78,8 @@ jobs:
           MEJL_RAPPORT_SVAR: ${{ vars.MEJL_RAPPORT_SVAR }}
           MEJL_SPARA_DAGAR: ${{ vars.MEJL_SPARA_DAGAR || 730 }}
           MEJL_VEKTOR: ${{ vars.MEJL_VEKTOR }}
+          COGWORK_ORG: ${{ vars.COGWORK_ORG }}
+          COGWORK_PORTAL: ${{ vars.COGWORK_PORTAL }}
         run: node brevlador.mjs
   mejl:
     needs: lista
@@ -122,6 +124,10 @@ jobs:
       MEJL_RAPPORT_SVAR: ${{ matrix.b.rapport_svar }}
       MEJL_SPARA_DAGAR: ${{ matrix.b.spara_dagar || 730 }}
       MEJL_VEKTOR: ${{ matrix.b.vektor }}
+      # The course list in CogWork (dans.se), if the business has one.
+      COGWORK_ORG: ${{ matrix.b.cogwork_org }}
+      COGWORK_PORTAL: ${{ matrix.b.cogwork_portal }}
+      COGWORK_PW: ${{ secrets[format('{0}_COGWORK_PW', matrix.b.prefix)] || secrets.COGWORK_PW }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6

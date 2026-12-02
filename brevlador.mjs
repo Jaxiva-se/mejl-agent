@@ -26,6 +26,8 @@ const FIELDS = {
   rapport_svar: "MEJL_RAPPORT_SVAR",
   spara_dagar: "MEJL_SPARA_DAGAR",
   vektor: "MEJL_VEKTOR",
+  cogwork_org: "COGWORK_ORG",
+  cogwork_portal: "COGWORK_PORTAL",
 };
 
 export async function mailboxes({ root = ".", env = process.env, only = "" } = {}) {

@@ -61,7 +61,9 @@ Kontrollera med en ny körning av `mappar` att listan stämmer när variabeln ä
 
 ## Steg 4: Kunskapen och mallarna
 
-Fyll i `kunskap/verksamhet.md` med användaren. Har den som sköter mejlen färdiga texter för
+Fyll i `kunskap/verksamhet.md` med användaren. Har deras webbplats `llms.txt` eller sidor som
+Markdown: lägg adresserna i `kallor.txt` i stället för att skriva av dem. Har de kurser i CogWork
+(dans.se): sätt `COGWORK_ORG` (README, Kurser från CogWork). Har den som sköter mejlen färdiga texter för
 vanliga frågor: lägg varje i `mallar/` (en fil per ämne, ordagrant). Hämta från deras webbplats om du kan läsa den,
 men bara det som står där, och ange sidan. Det som saknas blir `[[FRÅGA: ...]]`.
 

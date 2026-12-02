@@ -68,7 +68,7 @@ test("brevlådorna: standard utan mappar, annars en per mapp med eget prefix", a
   const path = (await import("node:path")).default;
   const root = await mkdtemp(path.join(tmpdir(), "brevlador-"));
   assert.deepEqual(await mailboxes({ root, env: { MEJL_FRAN: "A <a@x.se>", MEJL_MAX: "30" } }), [
-    { namn: "standard", dir: ".", prefix: "MEJL", aktiv: true, fran: "A <a@x.se>", uteslut: "", max: "30", utkastmapp: "", skickatmapp: "", egna: "", rapport_svar: "", spara_dagar: "", vektor: "" },
+    { namn: "standard", dir: ".", prefix: "MEJL", aktiv: true, fran: "A <a@x.se>", uteslut: "", max: "30", utkastmapp: "", skickatmapp: "", egna: "", rapport_svar: "", spara_dagar: "", vektor: "", cogwork_org: "", cogwork_portal: "" },
   ]);
   await mkdir(path.join(root, "brevlador", "udc"), { recursive: true });
   await mkdir(path.join(root, "brevlador", "vilande"), { recursive: true });

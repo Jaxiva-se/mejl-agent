@@ -168,6 +168,16 @@ med utkast och lärdomar från samma tid.
   hinner varje körning ändå med det som kommit in. Utlösaren (nedan) kör på minuten.
 - **Använd en databas per brevlåda.** Bokmärkena i databasen hör till en brevlåda.
 
+## Kurser från CogWork (dans.se)
+
+Har verksamheten sina kurser i CogWork (dans.se, idrott.se eller minaaktiviteter.se): sätt
+variabeln `COGWORK_ORG` till organisationens namn (det som står efter `org=` i adresserna).
+Agenten hämtar då kurslistan vid varje körning, med tider, priser, om det går att boka och hur
+många platser som finns kvar. Bara den publika listan: inga deltagare eller bokningar.
+
+- `COGWORK_PORTAL`: `dans.se` (standard), `idrott.se` eller `minaaktiviteter.se`.
+- Secret `COGWORK_PW`: bara om ni har kurser som inte visas publikt.
+
 ## Sökning på innebörd
 
 Agenten letar tidigare svar med ordsökning. Med `MEJL_VEKTOR` = `på` hittar den också frågor som
@@ -199,7 +209,8 @@ brevlador/info/kallor.txt
 ```
 
 Fälten: `prefix` (obligatoriskt, versaler), `aktiv`, `fran`, `uteslut`, `max`, `utkastmapp`,
-`skickatmapp`, `egna`, `rapport_svar`, `spara_dagar`, `vektor`. Secrets får prefixet framför:
+`skickatmapp`, `egna`, `rapport_svar`, `spara_dagar`, `vektor`, `cogwork_org`,
+`cogwork_portal`. Secrets får prefixet framför:
 `INFO_IMAP_HOST`, `INFO_IMAP_USER`, `INFO_IMAP_PASSWORD`, `INFO_D1_DATABASE_ID` och, om
 brevlådan har ett eget Cloudflare-konto, `INFO_CLOUDFLARE_API_TOKEN`. `ANTHROPIC_API_KEY` och
 `CLOUDFLARE_ACCOUNT_ID` delas. Varje brevlåda har en egen databas.
