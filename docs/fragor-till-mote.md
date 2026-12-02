@@ -54,6 +54,7 @@ Inför mötet:
 - Gå igenom listan från läget `mappar`: vilka mappar har löner, ansökningar, avtal, personal eller annat som aldrig ska läsas?
 
 ## 11. Hur agenten ska jobba
-- Går det bra att utkasten hamnar i en egen mapp, "Agentutkast"?
+- Vilka program använder du för mejlen (dator, telefon, webbmejl)? Utkasten hamnar under Utkast, bland dina egna.
+- Vad ska stå i signaturen under agentens utkast? En för verksamheten, inte din personliga.
 - Trådar du sköter själv: flagga dem, så hoppar agenten över dem.
 - Vill du ha veckorapporten, och vem ska svara på den?

@@ -19,7 +19,7 @@ körningarna i GitHub Actions. Utkasten skrivs av Claude (Anthropic).
    papperskorg, skräppost, mappar som heter Privat och de du listar i `MEJL_UTESLUT`. Ett svar
    paras ihop med sin fråga via tråden. Saknas frågan används kundens mejl som det står citerat
    i svaret.
-2. **Körning** (läget `kor`, var 30:e minut 07 till 21 när `MEJL_AGENT` är `true`):
+2. **Körning** (läget `kor`, en gång i timmen 09 till 17 när `MEJL_AGENT` är `true`):
    - Nya mejl i skickat läses in, och varje svar jämförs med agentens utkast (lärandet).
    - Nya mejl i inkorgen sparas. Nyhetsbrev, autosvar, studsar, besvarade mejl och trådar som
      är flaggade i inkorgen hoppas över.
@@ -82,7 +82,6 @@ utkast skrivs. Veckorapporten skickar bara lärdomarna, som är allmänt formule
 
    | Variabel | Värde |
    |---|---|
-   | `MEJL_UTKASTMAPP` | `Agentutkast`, så att utkasten hålls isär från personalens |
    | `MEJL_FRAN` | avsändaren kunden ser, till exempel `Företaget <info@er-doman.se>` |
    | `MEJL_UTESLUT` | sätts i steg 7 |
 
@@ -111,18 +110,19 @@ utkast skrivs. Veckorapporten skickar bara lärdomarna, som är allmänt formule
 | `importera` | Läser in historiken till D1. Kan köras om, fortsätter där den slutade |
 | `kor` | En vanlig körning |
 | `rapport` | Lägger veckorapporten i inkorgen nu |
+| `testutkast` | Lägger ett testutkast i varje utkastmapp, så syns vilken e-postprogrammen använder |
 
 ## Inställningar (variabler, alla valfria)
 
 | Variabel | Standard | Vad den gör |
 |---|---|---|
 | `MEJL_AGENT` | (av) | `true` slår på schemat och veckorapporten |
-| `MEJL_UTKASTMAPP` | brevlådans utkastmapp | Egen mapp för utkasten. Skapas om den saknas |
+| `MEJL_UTKASTMAPP` | brevlådans utkastmapp | En annan mapp för utkasten. Undvik det: Outlook och webbmejl skickar inte utkast från en vanlig mapp (se Bra att veta) |
 | `MEJL_FRAN` | `MEJL_IMAP_USER` | Avsändare i utkastet |
 | `MEJL_UTESLUT` | (inga) | Mappar som aldrig läses, med allt inuti |
 | `MEJL_SKICKATMAPP` | hittas automatiskt | Mappen för skickat |
 | `MEJL_EGNA` | (inga) | Fler egna adresser, kommaseparerade. Mejl från dem får inget utkast, utom kontaktformulär med Reply-To |
-| `MEJL_MAX` | `10` | Högst så många mejl per körning |
+| `MEJL_MAX` | `30` | Högst så många mejl per körning |
 | `MEJL_RAPPORT_SVAR` | (brevlådan) | Om svar på veckorapporten också ska gå till någon annan |
 | `CLAUDE_MODEL` | `claude-sonnet-5-5` | Modellen som skriver |
 
@@ -137,6 +137,12 @@ utkast skrivs. Veckorapporten skickar bara lärdomarna, som är allmänt formule
   JSON enligt ett schema i stället (`lib/claude.js`).
 - **Är `main` skyddad** mot direkta ändringar kan flödet inte spara nya regler. Ge GitHub Actions
   rätt att skriva, eller lägg in reglerna för hand från körningens sammanfattning.
+- **Låt utkasten ligga i brevlådans riktiga utkastmapp.** I en egen mapp, till exempel
+  "Agentutkast", går de inte att skicka direkt från Outlook eller webbmejlen. Har brevlådan två
+  utkastmappar (ofta Drafts och Utkast): kör läget `testutkast` och kontrollera att alla
+  e-postprogram använder samma.
+- **GitHub kör schemat oregelbundet**, ibland bara några gånger per dygn. Med `MEJL_MAX` 30
+  hinner varje körning ändå med det som kommit in.
 - **Använd en databas per brevlåda.** Bokmärkena i databasen hör till en brevlåda.
 
 ## Köra lokalt

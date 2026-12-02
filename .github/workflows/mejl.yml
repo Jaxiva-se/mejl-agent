@@ -4,8 +4,8 @@
 # Gör ingenting förrän variabeln MEJL_AGENT är "true". Importen av historiken körs för hand
 # (Run workflow, läge importera) en gång innan agenten slås på.
 #
-# Schemat är var 30:e minut mellan 07 och 21 svensk vintertid. Varje körning kostar en
-# Actions-minut, så tätare schema märks på kontot. GitHub kan dröja några minuter.
+# Schemat är en gång i timmen 09 till 17 svensk vintertid, med upp till MEJL_MAX mejl per
+# körning. GitHub kan skjuta upp eller hoppa över schemalagda körningar.
 #
 # Secrets: MEJL_IMAP_HOST, MEJL_IMAP_USER, MEJL_IMAP_PASSWORD, MEJL_D1_DATABASE_ID,
 # ANTHROPIC_API_KEY, CLOUDFLARE_ACCOUNT_ID, och MEJL_CLOUDFLARE_API_TOKEN (egen nyckel med bara
@@ -14,15 +14,17 @@
 name: Mejlagenten
 on:
   schedule:
-    - cron: "7,37 6-20 * * *"
+    # Once an hour 09 to 17 Swedish winter time (08 to 16 UTC). In summer time it runs 10 to 18:
+    # move the hours one step earlier (7-15) in March and back in October.
+    - cron: "13 8-16 * * *"
     # Weekly report, Monday 06:23 UTC (07:23 Swedish winter time).
     - cron: "23 6 * * 1"
   workflow_dispatch:
     inputs:
       lage:
-        description: "kor: nya mejl får utkast. importera: läs in historiken till arkivet. prov: importera till en tillfällig databas på GitHub, utan Cloudflare, och skriv utkast till de senaste mejlen i inkorgen. mappar: visa brevlådans mappar och vilka som läses, utan att läsa några mejl. rapport: lägg veckorapporten i inkorgen nu."
+        description: "kor: nya mejl får utkast. importera: läs in historiken till arkivet. prov: importera till en tillfällig databas på GitHub, utan Cloudflare, och skriv utkast till de senaste mejlen i inkorgen. mappar: visa brevlådans mappar och vilka som läses, utan att läsa några mejl. rapport: lägg veckorapporten i inkorgen nu. testutkast: lägg ett testutkast i varje utkastmapp."
         type: choice
-        options: [kor, importera, prov, mappar, rapport]
+        options: [kor, importera, prov, mappar, rapport, testutkast]
         default: kor
       sedan:
         description: "Bara för importera och prov: läs mejl från och med detta datum (2024-01-01). Tomt är allt."
@@ -71,14 +73,14 @@ jobs:
       MEJL_RAPPORT_SVAR: ${{ vars.MEJL_RAPPORT_SVAR }}
       MEJL_FRAN: ${{ vars.MEJL_FRAN }}
       MEJL_EGNA: ${{ vars.MEJL_EGNA }}
-      MEJL_MAX: ${{ vars.MEJL_MAX || 10 }}
+      MEJL_MAX: ${{ vars.MEJL_MAX || 30 }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with: { node-version: 22, cache: npm, cache-dependency-path: package-lock.json }
       - run: npm ci --omit=dev
       - name: Kontrollera att databasen är inställd
-        if: inputs.lage != 'prov' && inputs.lage != 'mappar'
+        if: inputs.lage != 'prov' && inputs.lage != 'mappar' && inputs.lage != 'testutkast'
         # Without it the archive would land in a file on the runner and vanish with it.
         run: |
           if [ -z "$MEJL_D1_DATABASE_ID" ]; then echo "MEJL_D1_DATABASE_ID saknas, se README.md"; exit 1; fi
@@ -88,6 +90,10 @@ jobs:
           SEDAN: ${{ inputs.sedan }}
         run: |
           if [ -n "$SEDAN" ]; then node importera.mjs --sedan "$SEDAN"; else node importera.mjs; fi
+      - name: Testutkast
+        # One test draft in each drafts folder, to see which one the mail programs use.
+        if: github.event_name == 'workflow_dispatch' && inputs.lage == 'testutkast'
+        run: node testutkast.mjs
       - name: Visa mapparna
         # Folder names and counts only: no mail is read, nothing is stored.
         if: github.event_name == 'workflow_dispatch' && inputs.lage == 'mappar'
@@ -100,7 +106,7 @@ jobs:
           SEDAN: ${{ inputs.sedan }}
           MEJL_D1_DATABASE_ID: ""
           MEJL_DB: ${{ runner.temp }}/prov.sqlite
-          MEJL_PROV_SENASTE: ${{ vars.MEJL_MAX || 10 }}
+          MEJL_PROV_SENASTE: 10
         run: |
           if [ -n "$SEDAN" ]; then node importera.mjs --sedan "$SEDAN"; else node importera.mjs; fi
           node kor.mjs

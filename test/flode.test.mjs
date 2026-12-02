@@ -582,3 +582,18 @@ test("svar på veckorapporten: valda förslag blir regler, en gång, och syns i 
   const third = await report({ env, ai: fakeAi({ sammanfattning: "", forslag: [] }), now: new Date("2026-12-14T06:23:00Z"), log: () => {} });
   assert.doesNotMatch(third.text, /NYA REGLER/, "varje ny regel nämns en gång");
 });
+
+test("testutkast: ett i varje utkastmapp, och loggen säger vilken agenten använder", async (t) => {
+  const { env, client } = await setup(t);
+  await client.mailboxCreate("INBOX.Utkast");
+  const { testDrafts } = await import("../testutkast.mjs");
+  const log = [];
+  const out = await testDrafts({ env, log: (l) => log.push(l) });
+  assert.deepEqual(out.map((o) => o.mapp).sort(), ["INBOX.Drafts", "INBOX.Utkast"]);
+  assert.equal(out.find((o) => o.anvands).mapp, "INBOX.Drafts");
+  assert.ok(log.some((l) => /INBOX\.Drafts \(serverns utkastmapp\) \(agenten lägger utkasten här\)$/.test(l)));
+  const [d] = await drafts(client, "INBOX.Utkast");
+  assert.match(d.mail.amne, /^Test \d från mejlagenten: mappen INBOX\.Utkast$/);
+  assert.match(d.mail.text, /Det ligger i mappen INBOX\.Utkast\./);
+  assert.ok(d.flags.has("\\Draft"));
+});

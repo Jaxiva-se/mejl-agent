@@ -40,7 +40,8 @@ Led användaren genom README, steg 2 till 6. Kontrollera:
 - Cloudflare-nyckeln har bara Account, D1, Edit.
 - Variablerna läggs under fliken **Variables**, inte Secrets. Flödet läser `vars.*` och
   ignorerar secrets med samma namn. Det är det vanligaste misstaget.
-- `MEJL_UTKASTMAPP` = `Agentutkast`.
+- `MEJL_UTKASTMAPP` sätts inte. Utkasten ska ligga i brevlådans riktiga utkastmapp: i en egen
+  mapp går de inte att skicka direkt från Outlook eller webbmejlen.
 
 ## Steg 3: Mappar
 
@@ -112,7 +113,13 @@ Läget `importera`, med ett datum i sedan (två år bakåt räcker oftast). Räk
 ## Steg 8: Startpunkt
 
 Läget `kor` en gång, utan datum. Loggen ska säga `Första körningen: agenten börjar med mejl som
-kommer från och med nu.` och visa `MEJL_UTKASTMAPP: Agentutkast` i miljölistan.
+kommer från och med nu.`
+
+Kör sedan läget `testutkast`. Det lägger ett testutkast i varje utkastmapp, med mappens namn i
+ämnet, och loggen säger vilken agenten använder. Be den som sköter mejlen kontrollera i alla
+program hon använder (dator, telefon, webbmejl) att testet från agentens mapp syns under Utkast
+och går att skicka. Använder ett program en annan mapp: ställ in programmet att spara utkast i
+serverns utkastmapp, eller sätt `MEJL_UTKASTMAPP` till den mapp hon använder mest.
 
 ## Steg 9: Möte och regler
 
@@ -126,7 +133,7 @@ kommer från och med nu.` och visa `MEJL_UTKASTMAPP: Agentutkast` i miljölistan
      fråga) hör hemma i `regler.md`.
    - Skillnaden mellan villkoren och hur personen gör i praktiken är viktig. Skriv båda, och
      låt agenten fråga granskaren i stället för att lova undantag.
-   - Signatur: e-postprogrammet lägger ingen signatur på utkasten. Be om den exakta texten och
+   - Signatur: e-postprogrammet lägger ingen signatur på utkasten. Be om den exakta texten för verksamheten (inte personens egen signatur) och
      skriv den i `signatur.txt`. Agenten skriver aldrig någon själv.
    - Längd: de flesta vill ha korta svar. Fråga hur långa svaren brukar vara, och skriv det
      under Längd i `regler.md`.
@@ -136,9 +143,9 @@ kommer från och med nu.` och visa `MEJL_UTKASTMAPP: Agentutkast` i miljölistan
 
 ## Steg 10: Slå på
 
-- Variabeln `MEJL_AGENT` = `true`. Schemat kör var 30:e minut 07 till 21, och veckorapporten
+- Variabeln `MEJL_AGENT` = `true`. Schemat kör en gång i timmen 09 till 17, och veckorapporten
   på måndagar.
-- Be användaren berätta för den som sköter mejlen: utkasten finns i `Agentutkast`, leta efter
+- Be användaren berätta för den som sköter mejlen: utkasten finns i Utkast, leta efter
   `[[FRÅGA: ...]]` i varje utkast, flagga trådar du vill sköta själv, inget skickas automatiskt,
   och svara på veckorapporten med numren på de regler du vill ha.
 - Följ upp dagen efter: har schemat kört, hur många utkast, några fel?
@@ -151,6 +158,8 @@ kommer från och med nu.` och visa `MEJL_UTKASTMAPP: Agentutkast` i miljölistan
 | `Connection not available` i importen | Mejlservern stängde anslutningen | Importen kopplar upp igen. Stannar den ändå: kör igen, den fortsätter |
 | `tool_choice ... not supported` | Gammal kod med tvingat verktyg | Använd `lib/claude.js` (strukturerade svar) |
 | Variabler tomma i loggen | De ligger under Secrets | Lägg dem under Variables |
+| Skicka fungerar inte på ett utkast | Utkastet ligger i en mapp programmet inte räknar som utkast | Ta bort `MEJL_UTKASTMAPP`, kör `testutkast` |
+| Signaturen hamnar under kundens mejl | Den lades till för hand i programmet | Skriv den i `signatur.txt`, så hamnar den under svaret |
 | Schemalagda körningar syns inte | GitHub kör inte schemat än, eller `MEJL_AGENT` är inte exakt `true` | Kontrollera variabeln, kör `kor` för hand under tiden |
 | `Frågor med svar i arkivet: 0` | Frågorna ligger i olästa mappar | Kör `mappar`, kontrollera `MEJL_UTESLUT` |
 | Spara nya regler stoppas | `main` är skyddad | Ge Actions skrivrätt, eller lägg in reglerna för hand |
