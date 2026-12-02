@@ -25,6 +25,7 @@ const FIELDS = {
   egna: "MEJL_EGNA",
   rapport_svar: "MEJL_RAPPORT_SVAR",
   spara_dagar: "MEJL_SPARA_DAGAR",
+  vektor: "MEJL_VEKTOR",
 };
 
 export async function mailboxes({ root = ".", env = process.env, only = "" } = {}) {

@@ -28,6 +28,7 @@ import { ftsQuery, parseMail, skipReason } from "./lib/text.js";
 import { anthropic, composeReply, writeDraft } from "./lib/utkast.js";
 import { takeUsage } from "./lib/claude.js";
 import { sort } from "./lib/sortera.js";
+import { makeSearch } from "./lib/vektor.js";
 
 const RULES = path.join(path.dirname(fileURLToPath(import.meta.url)), "regler.md");
 
@@ -127,6 +128,8 @@ export async function run({ env = process.env, ai, log = console.log } = {}) {
     const kunskap = await knowledge(env);
     const missing = kunskap.kallor.filter((c) => !c.ok).length;
     if (missing) log(`${missing} av ${kunskap.kallor.length} källor på webben gick inte att hämta. Utkasten skrivs utan dem.`);
+    const search = await makeSearch(db, env, { log, similarAnswered, ftsQuery });
+    if (search.indexerade) log(`Sökningen på innebörd: ${search.indexerade} frågor indexerade nu, ${search.antal ?? 0} totalt.`);
     // The signature under every draft (signatur.txt in the repository root), if there is one.
     const signatur = await readFile(env.MEJL_SIGNATUR_FIL || path.join(path.dirname(fileURLToPath(import.meta.url)), "signatur.txt"), "utf8").catch(() => "");
     // Threads where a mail in the inbox is flagged are handled by a person: no drafts there.
@@ -151,7 +154,7 @@ export async function run({ env = process.env, ai, log = console.log } = {}) {
           // A cheap first look: mail that needs no answer never reaches the bigger model.
           let sorted = null;
           if (sortModel !== "av") sorted = await sort({ client: ai, model: sortModel, regler: kunskap.regler, mejl }).catch(() => null);
-          const tidigare = sorted && !sorted.svarBehovs ? [] : await similarAnswered(db, ftsQuery(`${mejl.amne} ${mejl.text}`), { notMessageId: mejl.messageId });
+          const tidigare = sorted && !sorted.svarBehovs ? [] : await search.find({ amne: mejl.amne, text: mejl.text, messageId: mejl.messageId });
           const trad = sorted && !sorted.svarBehovs ? [] : (await threadMails(db, [...mejl.references, mejl.svarPa])).filter((t) => t.message_id !== mejl.messageId);
           const svar = sorted && !sorted.svarBehovs
             ? { atgard: "hoppa_over", kategori: sorted.kategori, svar: "", skal: sorted.skal, modell: sortModel }

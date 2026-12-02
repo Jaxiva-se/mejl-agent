@@ -146,6 +146,7 @@ med utkast och lärdomar från samma tid.
 | `CLAUDE_MODEL` | `claude-sonnet-5-5` | Modellen som skriver |
 | `MEJL_SORTERA_MODELL` | `claude-haiku-5-5` | Modellen som sorterar bort det som inte väntar på svar. `av` stänger av steget |
 | `MEJL_SPARA_DAGAR` | `730` | Hur länge mejlen sparas i arkivet |
+| `MEJL_VEKTOR` | (av) | `på` slår på sökning på innebörd (se nedan) |
 | `MEJL_UTLOSARE` | (av) | `true` när utlösaren startar körningarna. GitHubs schema kör då bara veckorapporten |
 
 ## Bra att veta
@@ -167,6 +168,17 @@ med utkast och lärdomar från samma tid.
   hinner varje körning ändå med det som kommit in. Utlösaren (nedan) kör på minuten.
 - **Använd en databas per brevlåda.** Bokmärkena i databasen hör till en brevlåda.
 
+## Sökning på innebörd
+
+Agenten letar tidigare svar med ordsökning. Med `MEJL_VEKTOR` = `på` hittar den också frågor som
+betyder samma sak med andra ord ("få pengarna tillbaka" och "återbetalning"). Varje kundfråga får
+en vektor från en flerspråkig modell i Cloudflare Workers AI (`bge-m3`), och vektorerna sparas i
+samma D1-databas. Arkivet indexeras 400 frågor per körning tills allt är klart.
+
+- Cloudflare-nyckeln behöver också **Workers AI: Read**. Kör läget `kontroll` efteråt.
+- Workers AI har en gratiskvot per dygn; att indexera några tusen frågor ryms i den.
+- Kör `provbank` före och efter för att se om svaren blev bättre.
+
 ## Flera brevlådor
 
 En installation kan sköta flera brevlådor. Varje brevlåda får en mapp under `brevlador/`:
@@ -187,7 +199,7 @@ brevlador/info/kallor.txt
 ```
 
 Fälten: `prefix` (obligatoriskt, versaler), `aktiv`, `fran`, `uteslut`, `max`, `utkastmapp`,
-`skickatmapp`, `egna`, `rapport_svar`, `spara_dagar`. Secrets får prefixet framför:
+`skickatmapp`, `egna`, `rapport_svar`, `spara_dagar`, `vektor`. Secrets får prefixet framför:
 `INFO_IMAP_HOST`, `INFO_IMAP_USER`, `INFO_IMAP_PASSWORD`, `INFO_D1_DATABASE_ID` och, om
 brevlådan har ett eget Cloudflare-konto, `INFO_CLOUDFLARE_API_TOKEN`. `ANTHROPIC_API_KEY` och
 `CLOUDFLARE_ACCOUNT_ID` delas. Varje brevlåda har en egen databas.

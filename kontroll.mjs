@@ -11,11 +11,12 @@ import { open } from "./lib/db.js";
 import { connect, findFolder } from "./lib/imap.js";
 import { anthropic } from "./lib/claude.js";
 import { knowledge } from "./lib/kunskap.js";
+import { workersAi } from "./lib/vektor.js";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const SECRETS = ["MEJL_IMAP_HOST", "MEJL_IMAP_USER", "MEJL_IMAP_PASSWORD", "ANTHROPIC_API_KEY", "MEJL_D1_DATABASE_ID", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"];
 
-export async function check({ env = process.env, ai, log = console.log } = {}) {
+export async function check({ env = process.env, ai, log = console.log, ...deps } = {}) {
   const rows = [];
   const ok = (text) => rows.push({ ok: true, text });
   const bad = (text) => rows.push({ ok: false, text });
@@ -69,6 +70,17 @@ export async function check({ env = process.env, ai, log = console.log } = {}) {
       } catch (e) {
         bad(`Claude, modellen ${m}: ${e.status === 401 ? "nyckeln fungerar inte" : e.message}`);
       }
+    }
+  }
+
+  // Meaning search, when it is on.
+  if (env.MEJL_VEKTOR === "på") {
+    try {
+      const [v] = await (deps.embed ?? workersAi({ accountId: env.CLOUDFLARE_ACCOUNT_ID, token: env.CLOUDFLARE_API_TOKEN }))(["prov"]);
+      if (v?.length) ok(`Sökningen på innebörd fungerar (${v.length} dimensioner)`);
+      else bad("Sökningen på innebörd gav inget svar");
+    } catch (e) {
+      bad(`Sökningen på innebörd: ${e.message}. Cloudflare-nyckeln behöver Workers AI: Read`);
     }
   }
 

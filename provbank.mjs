@@ -25,6 +25,7 @@ import { ftsQuery } from "./lib/text.js";
 import { anthropic, writeDraft } from "./lib/utkast.js";
 import { takeUsage } from "./lib/claude.js";
 import { cost } from "./lib/priser.js";
+import { makeSearch } from "./lib/vektor.js";
 
 /** Answered customer questions, the same selection each time for the same archive. */
 export async function sample(db, { antal = 100 } = {}) {
@@ -50,12 +51,13 @@ export async function bench({ env = process.env, ai, antal = 100, now = new Date
   try {
     const kunskap = await knowledge(env);
     const client = ai ?? anthropic(env);
+    const search = await makeSearch(db, env, { log, similarAnswered, ftsQuery });
     for (const q of await sample(db, { antal })) {
       // Questions taken from quotes have no date of their own: the answer's date stands in.
       const datum = q.datum || q.svar_datum;
       const mejl = { messageId: q.message_id, amne: q.amne, datum, helText: q.text, text: q.text, franNamn: "", bilagor: [] };
       try {
-        const tidigare = await similarAnswered(db, ftsQuery(`${q.amne} ${q.text}`), { notMessageId: q.message_id, fore: q.svar_datum });
+        const tidigare = await search.find({ amne: q.amne, text: q.text, messageId: q.message_id, fore: q.svar_datum });
         const trad = (await threadMails(db, [q.svar_pa])).filter((t) => t.datum && t.datum < datum);
         const svar = await writeDraft({ client, model, kunskap, mejl, tidigare, trad });
         const l = svar.atgard === "utkast" ? likhet(svar.svar, q.svar) : 0;
