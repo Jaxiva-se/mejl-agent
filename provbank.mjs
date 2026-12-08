@@ -13,10 +13,15 @@
   Varje utkast bedöms också av Claude mot det skickade svaret: samma, delvis eller annat i sak
   (lib/bedomning.js). MEJL_BEDOM_MODELL väljer modell för det, "av" stänger av det.
 
-  Kostar två anrop till Claude per fråga (standard 100). Resultatet sparas i tabellen provbank,
-  och loggen visar bara antal och andelar.
+  Till sist slår Claude ihop skälen för "delvis" och "annat" till några mönster med vad som
+  skulle hjälpa (kunskap, regel, koppling till ett annat system). Mönstren visas i körningens
+  sammanfattning och i nästa veckorapport. Mejlen själva lämnar aldrig databasen.
+
+  Kostar två anrop till Claude per fråga (standard 100) och ett för mönstren. Resultatet sparas
+  i tabellen provbank, och loggen visar bara antal, andelar och mönster.
 
     node provbank.mjs [--antal 100]
+    node provbank.mjs --monster      bara mönstren för senaste körningen, utan nya utkast
 
   Miljö som kor.mjs.
 */
@@ -29,7 +34,7 @@ import { anthropic, writeDraft } from "./lib/utkast.js";
 import { takeUsage } from "./lib/claude.js";
 import { cost } from "./lib/priser.js";
 import { makeSearch } from "./lib/vektor.js";
-import { judge } from "./lib/bedomning.js";
+import { judge, patternLines, patterns } from "./lib/bedomning.js";
 
 /** Answered customer questions, the same selection each time for the same archive. */
 export async function sample(db, { antal = 100 } = {}) {
@@ -85,12 +90,13 @@ export async function bench({ env = process.env, ai, antal = 100, now = new Date
         log(`En fråga gick inte att prova: ${e.message}`);
       }
     }
+    stats.monster = judgeModel === "av" ? [] : await runPatterns({ db, client, model: judgeModel, korning, log });
     const usage = takeUsage();
     await saveUsage(db, korning.slice(0, 10), usage);
     stats.kostnad = cost(usage).dollar;
     stats.medel = stats.antal ? Math.round((100 * stats.summa) / stats.antal) : 0;
     const forra = JSON.parse((await getState(db, "provbank:senaste")) || "null");
-    await setState(db, "provbank:senaste", JSON.stringify({ korning, medel: stats.medel, antal: stats.antal, grader: stats.grader, bedomningar: stats.bedomningar }));
+    await setState(db, "provbank:senaste", JSON.stringify({ korning, medel: stats.medel, antal: stats.antal, grader: stats.grader, bedomningar: stats.bedomningar, monster: stats.monster }));
     const text = benchText(stats, forra);
     log(text);
     if (env.GITHUB_STEP_SUMMARY) await appendFile(env.GITHUB_STEP_SUMMARY, `${text}\n`);
@@ -99,6 +105,52 @@ export async function bench({ env = process.env, ai, antal = 100, now = new Date
     await db.close();
   }
 }
+
+/** Patterns in the reasons for "delvis" and "annat" in one run. A failure only loses the patterns. */
+async function runPatterns({ db, client, model, korning, log }) {
+  const skal = await db.query(
+    `SELECT bedomning, kategori, bedomning_skal AS skal FROM provbank WHERE korning = ? AND bedomning IN ('delvis', 'annat') AND bedomning_skal != '' ORDER BY id`,
+    [korning],
+  );
+  try {
+    return await patterns({ client, model, skal });
+  } catch (e) {
+    log(`Mönstren gick inte att ta fram: ${e.message}`);
+    return [];
+  }
+}
+
+/** Only the patterns for the latest run, without new drafts. */
+export async function patternsOnly({ env = process.env, ai, log = console.log } = {}) {
+  const db = await open(env);
+  try {
+    const senaste = JSON.parse((await getState(db, "provbank:senaste")) || "null");
+    if (!senaste?.korning) {
+      log("Provbänken har inte körts än.");
+      return [];
+    }
+    const vald = env.MEJL_BEDOM_MODELL && env.MEJL_BEDOM_MODELL !== "av" ? env.MEJL_BEDOM_MODELL : "";
+    const model = vald || env.CLAUDE_MODEL || "claude-sonnet-5-5";
+    const monster = await runPatterns({ db, client: ai ?? anthropic(env), model, korning: senaste.korning, log });
+    const usage = takeUsage();
+    await saveUsage(db, new Date().toISOString().slice(0, 10), usage);
+    await setState(db, "provbank:senaste", JSON.stringify({ ...senaste, monster }));
+    const text = [
+      `### Provbänken ${senaste.korning.slice(0, 10)}: vad som skiljer`,
+      "",
+      ...monsterText(monster),
+      "",
+      `Uppskattad kostnad: ${cost(usage).dollar.toFixed(2).replace(".", ",")} dollar.`,
+    ].join("\n");
+    log(text);
+    if (env.GITHUB_STEP_SUMMARY) await appendFile(env.GITHUB_STEP_SUMMARY, `${text}\n`);
+    return monster;
+  } finally {
+    await db.close();
+  }
+}
+
+const monsterText = (monster) => (monster.length ? patternLines(monster, { markdown: true }) : ["Inga skäl att sammanfatta."]);
 
 const pct = (n, of) => (of ? `${Math.round((100 * n) / of)} %` : "0 %");
 
@@ -129,6 +181,7 @@ export function benchText(s, forra) {
     "",
     ...order.map((g) => `- ${g}: ${s.grader[g] ?? 0} (${pct(s.grader[g] ?? 0, s.antal)})`),
     "",
+    ...(s.monster?.length ? ["Vad som skiljer, när utkastet säger delvis eller något annat:", "", ...monsterText(s.monster), ""] : []),
     `Uppskattad kostnad: ${s.kostnad.toFixed(2).replace(".", ",")} dollar.${s.fel ? ` ${s.fel} frågor gick inte att prova.` : ""}`,
     "",
     "Likheten räknar ord i samma ordning, så ett bra svar med andra ord får lågt. Jämför körningar med varandra, inte med 100 %. Utkasten, bedömningen och skälet finns i tabellen provbank.",
@@ -139,7 +192,8 @@ export function benchText(s, forra) {
 if (import.meta.url === `file://${process.argv[1]}`) {
   const i = process.argv.indexOf("--antal");
   const antal = Math.max(1, Math.min(500, Number(i > 0 ? process.argv[i + 1] : process.env.MEJL_PROVBANK_ANTAL) || 100));
-  bench({ antal }).catch((e) => {
+  const run = process.argv.includes("--monster") ? patternsOnly() : bench({ antal });
+  run.catch((e) => {
     console.error(`Provbänken stannade: ${e.message}`);
     process.exit(1);
   });

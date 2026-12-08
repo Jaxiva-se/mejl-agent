@@ -33,7 +33,11 @@ export async function report({ env = process.env, ai, now = new Date(), log = co
     // Rules added from replies since the last report: each is listed once.
     const tillagda = JSON.parse((await getState(db, "regler:tillagda")) || "[]");
     const nyaRegler = tillagda.filter((r) => !r.rapporterad).map((r) => r.regel);
-    const text = reportText(stats, summary, { vecka, nyaRegler });
+    // The test bench, once: only a run that came after the last report.
+    const forraRapport = (await getState(db, "rapport:senast")) || "";
+    const senaste = JSON.parse((await getState(db, "provbank:senaste")) || "null");
+    const provbank = senaste?.korning && senaste.korning > forraRapport ? senaste : null;
+    const text = reportText(stats, summary, { vecka, nyaRegler, provbank });
     const brevlada = env.MEJL_IMAP_USER;
     // The id lets the run recognise a reply to this report in the sent folder.
     const messageId = `rapport-${vecka}-${now.getTime()}@mejlagenten`;

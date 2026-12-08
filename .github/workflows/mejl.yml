@@ -30,9 +30,9 @@ on:
   workflow_dispatch:
     inputs:
       lage:
-        description: "kor: nya mejl får utkast. importera: läs in historiken till arkivet. prov: importera till en tillfällig databas på GitHub, utan Cloudflare, och skriv utkast till de senaste mejlen i inkorgen. mappar: visa brevlådans mappar och vilka som läses, utan att läsa några mejl. rapport: lägg veckorapporten i inkorgen nu. testutkast: lägg ett testutkast i varje utkastmapp. kontroll: kontrollera att allt är på plats. provbank: låt agenten svara på gamla frågor och bedöm utkasten mot det som skickades (kostar två anrop per fråga)."
+        description: "kor: nya mejl får utkast. importera: läs in historiken till arkivet. prov: importera till en tillfällig databas på GitHub, utan Cloudflare, och skriv utkast till de senaste mejlen i inkorgen. mappar: visa brevlådans mappar och vilka som läses, utan att läsa några mejl. rapport: lägg veckorapporten i inkorgen nu. testutkast: lägg ett testutkast i varje utkastmapp. kontroll: kontrollera att allt är på plats. provbank: låt agenten svara på gamla frågor och bedöm utkasten mot det som skickades (kostar två anrop per fråga). monster: sammanfatta skälen från senaste provbänken igen, utan nya utkast (ett anrop)."
         type: choice
-        options: [kontroll, kor, importera, prov, mappar, rapport, testutkast, provbank]
+        options: [kontroll, kor, importera, prov, mappar, rapport, testutkast, provbank, monster]
         default: kor
       brevlada:
         description: "Bara en brevlåda (namnet på mappen under brevlador/). Tomt är alla."
@@ -200,6 +200,9 @@ jobs:
         env:
           MEJL_PROVBANK_ANTAL: ${{ inputs.antal || 100 }}
         run: node provbank.mjs
+      - name: Mönstren i provbänken
+        if: github.event_name == 'workflow_dispatch' && inputs.lage == 'monster'
+        run: node provbank.mjs --monster
       - name: Veckorapport
         if: (github.event_name == 'schedule' && github.event.schedule == '23 6 * * 1') || inputs.lage == 'rapport'
         run: node rapport.mjs

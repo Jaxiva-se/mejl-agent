@@ -129,7 +129,8 @@ med utkast och lärdomar från samma tid.
 | `kor` | En vanlig körning |
 | `rapport` | Lägger veckorapporten i inkorgen nu |
 | `testutkast` | Lägger ett testutkast i varje utkastmapp, så syns vilken e-postprogrammen använder |
-| `provbank` | Låter agenten svara på gamla frågor ur arkivet (fältet antal, standard 100). Claude bedömer varje utkast mot svaret som skickades: samma, delvis eller annat i sak. Kör före och efter en ändring i regler eller kunskap. Kostar två anrop per fråga; körningen visar vad den kostade |
+| `provbank` | Låter agenten svara på gamla frågor ur arkivet (fältet antal, standard 100). Claude bedömer varje utkast mot svaret som skickades: samma, delvis eller annat i sak. Kör före och efter en ändring i regler eller kunskap. Till sist slår Claude ihop skälen för delvis och annat till några mönster med vad som skulle hjälpa (kunskap, regel, koppling till ett annat system); mönstren visas i körningen och i nästa veckorapport. Kostar två anrop per fråga och ett för mönstren; körningen visar vad den kostade |
+| `monster` | Sammanfattar skälen från senaste provbänken igen, utan nya utkast. Ett anrop |
 
 ## Inställningar (variabler, alla valfria)
 
