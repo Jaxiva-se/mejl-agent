@@ -16,13 +16,19 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - name: Kontrollera inställningarna
+        id: k
         run: |
           if grep -q "ÄGARE/REPO\|DATABASENS-ID" utlosare/wrangler.toml; then
-            echo "Fyll i REPO och databasen i utlosare/wrangler.toml först, se README."; exit 1
+            echo "Utlösaren är inte inställd än: fyll i REPO och databasen i utlosare/wrangler.toml, se README."
+            echo "klar=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "klar=true" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/setup-node@v6
+        if: steps.k.outputs.klar == 'true'
         with: { node-version: 22 }
       - name: Publicera
+        if: steps.k.outputs.klar == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
