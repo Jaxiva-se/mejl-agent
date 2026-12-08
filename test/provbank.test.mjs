@@ -28,11 +28,16 @@ test("provbänken visar aldrig frågans eget svar eller senare svar, och sparar 
     mail("<a2>", "ut", "2025-03-11T10:00:00Z", "Hej! Byte går bra i mån av plats, säg vilken grupp. Vänliga hälsningar", "<q2>"),
   ]);
   await db.close();
-  const ai = fakeAi(() => ({ atgard: "utkast", kategori: "byte av kurs", svar: "Hej! Ja, du kan byta kurs i mån av plats. Vänliga hälsningar", skal: "Tidigare svar." }));
+  const ai = fakeAi((req) =>
+    req.output_config?.format?.schema?.properties?.bedomning
+      ? { bedomning: "samma", skal: "Samma besked om byte i mån av plats." }
+      : { atgard: "utkast", kategori: "byte av kurs", svar: "Hej! Ja, du kan byta kurs i mån av plats. Vänliga hälsningar", skal: "Tidigare svar." },
+  );
   const lines = [];
   const s = await bench({ env, ai, antal: 10, log: (l) => lines.push(l) });
   assert.equal(s.antal, 2);
-  const prompts = ai.calls.map((c) => JSON.stringify(c.messages));
+  assert.deepEqual(s.bedomningar, { samma: 2 });
+  const prompts = ai.calls.filter((c) => !c.output_config?.format?.schema?.properties?.bedomning).map((c) => JSON.stringify(c.messages));
   const forQ1 = prompts.find((p) => p.includes("bachata nu i vår") && p.includes("Mejlet som ska besvaras") && p.indexOf("bachata nu i vår") > p.indexOf("Mejlet som ska besvaras"));
   const forQ2 = prompts.find((p) => p.indexOf("till zouk") > p.indexOf("Mejlet som ska besvaras"));
   // q1 is the oldest: nothing earlier to lean on, and never its own answer.
@@ -41,16 +46,34 @@ test("provbänken visar aldrig frågans eget svar eller senare svar, och sparar 
   assert.match(forQ2, /bachata nu i vår/);
   assert.doesNotMatch(forQ2, /säg vilken grupp/);
   const db2 = await open(env);
-  const rows = await db2.query("SELECT message_id, grad FROM provbank ORDER BY message_id");
+  const rows = await db2.query("SELECT message_id, grad, bedomning, bedomning_skal FROM provbank ORDER BY message_id");
   await db2.close();
   assert.equal(rows.length, 2);
   assert.ok(rows.some((r) => r.grad === "skickat nästan som det var"));
+  assert.ok(rows.every((r) => r.bedomning === "samma" && r.bedomning_skal.includes("byte")));
   assert.match(lines.join("\n"), /Provbänken: 2 gamla frågor/);
 });
 
 test("provbänkens text jämför med förra gången", () => {
-  const t = benchText({ antal: 4, medel: 61, grader: { "ändrat": 3, "missat svar": 1 }, kostnad: 0.5, fel: 0 }, { medel: 55, antal: 4 });
+  const t = benchText({ antal: 4, medel: 61, grader: { "ändrat": 3, "missat svar": 1 }, bedomningar: { samma: 2, delvis: 1, missat: 1 }, kostnad: 0.5, fel: 0 }, { medel: 55, antal: 4, bedomningar: { samma: 1, annat: 2, missat: 1 } });
+  assert.match(t, /- samma: 2 \(50 %\)/);
+  assert.match(t, /Förra gången: samma 1, delvis 0, annat 2, missat 1/);
   assert.match(t, /61 % \(förra gången 55 % på 4 frågor\)/);
   assert.match(t, /- ändrat: 3 \(75 %\)/);
   assert.match(t, /0,50 dollar/);
+});
+
+test("en gammal provbank-tabell får de nya kolumnerna", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "provbank-mig-"));
+  const file = path.join(dir, "a.sqlite");
+  const { DatabaseSync } = await import("node:sqlite");
+  const old = new DatabaseSync(file);
+  old.exec(`CREATE TABLE provbank (id INTEGER PRIMARY KEY, korning TEXT NOT NULL, message_id TEXT NOT NULL, kategori TEXT NOT NULL DEFAULT '', atgard TEXT NOT NULL, likhet REAL NOT NULL, grad TEXT NOT NULL, utkast TEXT NOT NULL DEFAULT '', modell TEXT NOT NULL DEFAULT '')`);
+  old.close();
+  const db = await open({ MEJL_DB: file });
+  await db.query(`INSERT INTO provbank (korning, message_id, atgard, likhet, grad, bedomning) VALUES ('k', 'm', 'utkast', 0.5, 'ändrat', 'samma')`);
+  await db.close();
+  const again = await open({ MEJL_DB: file });
+  assert.equal((await again.query("SELECT bedomning FROM provbank"))[0].bedomning, "samma");
+  await again.close();
 });

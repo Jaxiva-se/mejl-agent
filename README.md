@@ -129,7 +129,7 @@ med utkast och lärdomar från samma tid.
 | `kor` | En vanlig körning |
 | `rapport` | Lägger veckorapporten i inkorgen nu |
 | `testutkast` | Lägger ett testutkast i varje utkastmapp, så syns vilken e-postprogrammen använder |
-| `provbank` | Låter agenten svara på gamla frågor ur arkivet (fältet antal, standard 100) och jämför med det som skickades. Kör före och efter en ändring i regler eller kunskap. Kostar ett anrop per fråga; körningen visar vad den kostade |
+| `provbank` | Låter agenten svara på gamla frågor ur arkivet (fältet antal, standard 100). Claude bedömer varje utkast mot svaret som skickades: samma, delvis eller annat i sak. Kör före och efter en ändring i regler eller kunskap. Kostar två anrop per fråga; körningen visar vad den kostade |
 
 ## Inställningar (variabler, alla valfria)
 
@@ -147,6 +147,7 @@ med utkast och lärdomar från samma tid.
 | `MEJL_SORTERA_MODELL` | `claude-haiku-5-5` | Modellen som sorterar bort det som inte väntar på svar. `av` stänger av steget |
 | `MEJL_SPARA_DAGAR` | `730` | Hur länge mejlen sparas i arkivet |
 | `MEJL_VEKTOR` | (av) | `på` slår på sökning på innebörd (se nedan) |
+| `MEJL_BEDOM_MODELL` | `CLAUDE_MODEL` | Modellen som bedömer utkasten i provbänken. `av` stänger av bedömningen |
 | `MEJL_PAMINNELSE_DAG` | `3` | Veckodagen (1 måndag) då veckorapporten läggs i inkorgen igen om ingen svarat på förslagen. `av` stänger av påminnelsen |
 | `MEJL_UTLOSARE` | (av) | `true` när utlösaren startar körningarna. GitHubs schema kör då bara veckorapporten |
 

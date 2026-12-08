@@ -10,7 +10,10 @@
   bättre. Samma urval används varje gång (frågorna väljs med ett fast frö), så skillnaden beror
   på ändringen och inte på frågorna.
 
-  Kostar ett anrop till Claude per fråga (standard 100). Resultatet sparas i tabellen provbank,
+  Varje utkast bedöms också av Claude mot det skickade svaret: samma, delvis eller annat i sak
+  (lib/bedomning.js). MEJL_BEDOM_MODELL väljer modell för det, "av" stänger av det.
+
+  Kostar två anrop till Claude per fråga (standard 100). Resultatet sparas i tabellen provbank,
   och loggen visar bara antal och andelar.
 
     node provbank.mjs [--antal 100]
@@ -26,6 +29,7 @@ import { anthropic, writeDraft } from "./lib/utkast.js";
 import { takeUsage } from "./lib/claude.js";
 import { cost } from "./lib/priser.js";
 import { makeSearch } from "./lib/vektor.js";
+import { judge } from "./lib/bedomning.js";
 
 /** Answered customer questions, the same selection each time for the same archive. */
 export async function sample(db, { antal = 100 } = {}) {
@@ -47,7 +51,8 @@ export async function bench({ env = process.env, ai, antal = 100, now = new Date
   const model = env.CLAUDE_MODEL || "claude-sonnet-5-5";
   const db = await open(env);
   const korning = now.toISOString();
-  const stats = { korning, antal: 0, fel: 0, grader: {}, summa: 0, missat: 0 };
+  const judgeModel = env.MEJL_BEDOM_MODELL || model;
+  const stats = { korning, antal: 0, fel: 0, grader: {}, summa: 0, missat: 0, bedomningar: {} };
   try {
     const kunskap = await knowledge(env);
     const client = ai ?? anthropic(env);
@@ -62,10 +67,16 @@ export async function bench({ env = process.env, ai, antal = 100, now = new Date
         const svar = await writeDraft({ client, model, kunskap, mejl, tidigare, trad });
         const l = svar.atgard === "utkast" ? likhet(svar.svar, q.svar) : 0;
         const g = grad({ atgard: svar.atgard, likhet: l });
+        // What the draft says, judged against what was sent. A skipped mail that got an answer is "missat".
+        let b = { bedomning: "missat", skal: "" };
+        if (svar.atgard === "utkast" && judgeModel !== "av") {
+          b = await judge({ client, model: judgeModel, fraga: q.text, utkast: svar.svar, skickat: q.svar }).catch(() => ({ bedomning: "", skal: "" }));
+        }
         await db.query(
-          `INSERT INTO provbank (korning, message_id, kategori, atgard, likhet, grad, utkast, modell) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-          [korning, q.message_id, svar.kategori, svar.atgard, l, g, svar.svar, model],
+          `INSERT INTO provbank (korning, message_id, kategori, atgard, likhet, grad, utkast, modell, bedomning, bedomning_skal) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [korning, q.message_id, svar.kategori, svar.atgard, l, g, svar.svar, model, b.bedomning, b.skal],
         );
+        if (b.bedomning) stats.bedomningar[b.bedomning] = (stats.bedomningar[b.bedomning] ?? 0) + 1;
         stats.antal++;
         stats.summa += l;
         stats.grader[g] = (stats.grader[g] ?? 0) + 1;
@@ -79,7 +90,7 @@ export async function bench({ env = process.env, ai, antal = 100, now = new Date
     stats.kostnad = cost(usage).dollar;
     stats.medel = stats.antal ? Math.round((100 * stats.summa) / stats.antal) : 0;
     const forra = JSON.parse((await getState(db, "provbank:senaste")) || "null");
-    await setState(db, "provbank:senaste", JSON.stringify({ korning, medel: stats.medel, antal: stats.antal, grader: stats.grader }));
+    await setState(db, "provbank:senaste", JSON.stringify({ korning, medel: stats.medel, antal: stats.antal, grader: stats.grader, bedomningar: stats.bedomningar }));
     const text = benchText(stats, forra);
     log(text);
     if (env.GITHUB_STEP_SUMMARY) await appendFile(env.GITHUB_STEP_SUMMARY, `${text}\n`);
@@ -93,16 +104,34 @@ const pct = (n, of) => (of ? `${Math.round((100 * n) / of)} %` : "0 %");
 
 export function benchText(s, forra) {
   const order = ["skickat nästan som det var", "ändrat", "omskrivet", "missat svar"];
+  const b = s.bedomningar ?? {};
+  const judged = ["samma", "delvis", "annat", "missat"].reduce((n, k) => n + (b[k] ?? 0), 0);
+  const f = forra?.bedomningar;
+  const was = f && Object.keys(f).length ? `samma ${f.samma ?? 0}, delvis ${f.delvis ?? 0}, annat ${f.annat ?? 0}, missat ${f.missat ?? 0}` : "";
   const lines = [
     `### Provbänken: ${s.antal} gamla frågor`,
     "",
+    ...(judged
+      ? [
+          "Säger utkastet samma sak som svaret som skickades?",
+          "",
+          `- samma: ${b.samma ?? 0} (${pct(b.samma ?? 0, judged)})`,
+          `- delvis: ${b.delvis ?? 0} (${pct(b.delvis ?? 0, judged)})`,
+          `- annat: ${b.annat ?? 0} (${pct(b.annat ?? 0, judged)})`,
+          `- missat svar: ${b.missat ?? 0} (${pct(b.missat ?? 0, judged)})`,
+          ...(was ? ["", `Förra gången: ${was}.`] : []),
+          "",
+          "Ordlikhet, för jämförelse:",
+          "",
+        ]
+      : []),
     `Likhet med det skickade svaret i snitt: ${s.medel} %${forra ? ` (förra gången ${forra.medel} % på ${forra.antal} frågor)` : ""}.`,
     "",
     ...order.map((g) => `- ${g}: ${s.grader[g] ?? 0} (${pct(s.grader[g] ?? 0, s.antal)})`),
     "",
     `Uppskattad kostnad: ${s.kostnad.toFixed(2).replace(".", ",")} dollar.${s.fel ? ` ${s.fel} frågor gick inte att prova.` : ""}`,
     "",
-    "Likheten räknar ord i samma ordning, så ett bra svar med andra ord får lågt. Jämför körningar med varandra, inte med 100 %. Utkasten finns i tabellen provbank.",
+    "Likheten räknar ord i samma ordning, så ett bra svar med andra ord får lågt. Jämför körningar med varandra, inte med 100 %. Utkasten, bedömningen och skälet finns i tabellen provbank.",
   ];
   return lines.join("\n");
 }

@@ -30,7 +30,7 @@ on:
   workflow_dispatch:
     inputs:
       lage:
-        description: "kor: nya mejl får utkast. importera: läs in historiken till arkivet. prov: importera till en tillfällig databas på GitHub, utan Cloudflare, och skriv utkast till de senaste mejlen i inkorgen. mappar: visa brevlådans mappar och vilka som läses, utan att läsa några mejl. rapport: lägg veckorapporten i inkorgen nu. testutkast: lägg ett testutkast i varje utkastmapp. kontroll: kontrollera att allt är på plats. provbank: låt agenten svara på gamla frågor och jämför med det som skickades (kostar ett anrop per fråga)."
+        description: "kor: nya mejl får utkast. importera: läs in historiken till arkivet. prov: importera till en tillfällig databas på GitHub, utan Cloudflare, och skriv utkast till de senaste mejlen i inkorgen. mappar: visa brevlådans mappar och vilka som läses, utan att läsa några mejl. rapport: lägg veckorapporten i inkorgen nu. testutkast: lägg ett testutkast i varje utkastmapp. kontroll: kontrollera att allt är på plats. provbank: låt agenten svara på gamla frågor och bedöm utkasten mot det som skickades (kostar två anrop per fråga)."
         type: choice
         options: [kontroll, kor, importera, prov, mappar, rapport, testutkast, provbank]
         default: kor
@@ -131,6 +131,7 @@ jobs:
       MEJL_SPARA_DAGAR: ${{ matrix.b.spara_dagar || 730 }}
       MEJL_VEKTOR: ${{ matrix.b.vektor }}
       MEJL_PAMINNELSE_DAG: ${{ vars.MEJL_PAMINNELSE_DAG }}
+      MEJL_BEDOM_MODELL: ${{ vars.MEJL_BEDOM_MODELL }}
       # The course list in CogWork (dans.se), if the business has one.
       COGWORK_ORG: ${{ matrix.b.cogwork_org }}
       COGWORK_PORTAL: ${{ matrix.b.cogwork_portal }}
