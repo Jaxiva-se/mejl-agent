@@ -10,8 +10,8 @@
 import MailComposer from "nodemailer/lib/mail-composer/index.js";
 import { connect } from "./lib/imap.js";
 
-export async function composeAlarm({ till, fran, lage, brevlada, lank, now = new Date() }) {
-  const text = [
+export async function composeAlarm({ till, fran, lage, brevlada, lank, now = new Date(), amne, rader }) {
+  const text = rader ? rader.join("\n") : [
     `Mejlagenten stannade i läget ${lage}${brevlada ? ` för brevlådan ${brevlada}` : ""}.`,
     "",
     "Inga nya utkast skrivs förrän felet är rättat. Ingenting har skickats.",
@@ -23,7 +23,7 @@ export async function composeAlarm({ till, fran, lage, brevlada, lank, now = new
   const message = new MailComposer({
     from: fran,
     to: till,
-    subject: `Mejlagenten stannade (${lage})`,
+    subject: amne || `Mejlagenten stannade (${lage})`,
     text,
     date: now,
     headers: { "Auto-Submitted": "auto-generated", "X-Mejlagenten": "larm" },
@@ -31,10 +31,10 @@ export async function composeAlarm({ till, fran, lage, brevlada, lank, now = new
   return message.compile().build();
 }
 
-export async function alarm({ env = process.env, log = console.log } = {}) {
+export async function alarm({ env = process.env, log = console.log, amne, rader } = {}) {
   const till = env.MEJL_IMAP_USER;
   const lank = `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`;
-  const raw = await composeAlarm({ till, fran: env.MEJL_FRAN || till, lage: env.LAGE || "kor", brevlada: env.BREVLADA, lank });
+  const raw = await composeAlarm({ till, fran: env.MEJL_FRAN || till, lage: env.LAGE || "kor", brevlada: env.BREVLADA, lank, amne, rader });
   const client = connect(env);
   await client.connect();
   try {

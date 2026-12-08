@@ -24,6 +24,9 @@ on:
     - cron: "13 8-16 * * *"
     # Weekly report, Monday 06:23 UTC (07:23 Swedish winter time).
     - cron: "23 6 * * 1"
+    # The watch, once a day (11:37 Swedish winter time): with the trigger on, it checks that the
+    # trigger has started runs the last day, and puts a mail in the inbox if not.
+    - cron: "37 10 * * *"
   workflow_dispatch:
     inputs:
       lage:
@@ -59,7 +62,9 @@ jobs:
   lista:
     if: >-
       (github.event_name == 'schedule' && vars.MEJL_AGENT == 'true' &&
-        (github.event.schedule == '23 6 * * 1' || vars.MEJL_UTLOSARE != 'true')) ||
+        (github.event.schedule == '23 6 * * 1' ||
+         (github.event.schedule == '37 10 * * *' && vars.MEJL_UTLOSARE == 'true') ||
+         (github.event.schedule == '13 8-16 * * *' && vars.MEJL_UTLOSARE != 'true'))) ||
       github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     outputs:
@@ -96,6 +101,7 @@ jobs:
     # Write: rules chosen in a reply to the weekly report are saved in regler.md.
     permissions:
       contents: write
+      actions: read
     env:
       # Secrets per mailbox: <PREFIX>_IMAP_HOST and so on. The standard mailbox has prefix MEJL.
       MEJL_IMAP_HOST: ${{ secrets[format('{0}_IMAP_HOST', matrix.b.prefix)] }}
@@ -124,6 +130,7 @@ jobs:
       MEJL_RAPPORT_SVAR: ${{ matrix.b.rapport_svar }}
       MEJL_SPARA_DAGAR: ${{ matrix.b.spara_dagar || 730 }}
       MEJL_VEKTOR: ${{ matrix.b.vektor }}
+      MEJL_PAMINNELSE_DAG: ${{ vars.MEJL_PAMINNELSE_DAG }}
       # The course list in CogWork (dans.se), if the business has one.
       COGWORK_ORG: ${{ matrix.b.cogwork_org }}
       COGWORK_PORTAL: ${{ matrix.b.cogwork_portal }}
@@ -168,12 +175,12 @@ jobs:
           if [ -n "$SEDAN" ]; then node importera.mjs --sedan "$SEDAN"; else node importera.mjs; fi
           node kor.mjs
       - name: Skriv utkast till nya mejl
-        if: (github.event_name == 'schedule' && github.event.schedule != '23 6 * * 1') || inputs.lage == 'kor'
+        if: (github.event_name == 'schedule' && github.event.schedule == '13 8-16 * * *') || inputs.lage == 'kor'
         run: node kor.mjs
       - name: Spara nya regler
         # Only when a reply to the weekly report added rules. A push with this workflow's own
         # token starts no other workflow, so the site is not rebuilt for it.
-        if: always() && ((github.event_name == 'schedule' && github.event.schedule != '23 6 * * 1') || inputs.lage == 'kor')
+        if: always() && ((github.event_name == 'schedule' && github.event.schedule == '13 8-16 * * *') || inputs.lage == 'kor')
         working-directory: ${{ github.workspace }}
         run: |
           if git diff --quiet -- "${{ matrix.b.dir }}/regler.md"; then exit 0; fi
@@ -195,6 +202,11 @@ jobs:
       - name: Veckorapport
         if: (github.event_name == 'schedule' && github.event.schedule == '23 6 * * 1') || inputs.lage == 'rapport'
         run: node rapport.mjs
+      - name: Vakt över utlösaren
+        if: github.event_name == 'schedule' && github.event.schedule == '37 10 * * *'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node vakt.mjs
       - name: Larm i inkorgen
         # A short mail with the link to this run, so the person reading the mail notices.
         if: failure() && (github.event_name == 'schedule' || inputs.lage == 'kor' || inputs.lage == 'rapport')

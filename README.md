@@ -147,6 +147,7 @@ med utkast och lärdomar från samma tid.
 | `MEJL_SORTERA_MODELL` | `claude-haiku-5-5` | Modellen som sorterar bort det som inte väntar på svar. `av` stänger av steget |
 | `MEJL_SPARA_DAGAR` | `730` | Hur länge mejlen sparas i arkivet |
 | `MEJL_VEKTOR` | (av) | `på` slår på sökning på innebörd (se nedan) |
+| `MEJL_PAMINNELSE_DAG` | `3` | Veckodagen (1 måndag) då veckorapporten läggs i inkorgen igen om ingen svarat på förslagen. `av` stänger av påminnelsen |
 | `MEJL_UTLOSARE` | (av) | `true` när utlösaren startar körningarna. GitHubs schema kör då bara veckorapporten |
 
 ## Bra att veta
@@ -242,6 +243,11 @@ kostnad och de senaste körningarna, per brevlåda. Bara antal, aldrig mejl.
 
 **Larm:** stannar en körning lägger flödet ett kort mejl i inkorgen med länken till körningen
 (`larm.mjs`). Går brevlådan inte att nå kommer larmet inte fram; då mejlar GitHub repots ägare.
+
+**Vakt:** när `MEJL_UTLOSARE` är `true` kontrollerar GitHubs eget schema en gång om dagen
+(11.37 vintertid) att utlösaren har startat körningar det senaste dygnet. Har den inte det,
+till exempel för att GitHub-tokenen har gått ut, läggs ett mejl i inkorgen med vad som ska göras
+(`vakt.mjs`). GitHub mejlar dessutom tokenens ägare innan den går ut.
 
 ## Köra lokalt
 

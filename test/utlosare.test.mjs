@@ -47,3 +47,18 @@ test("larmet säger läget och länken, inget mer", async () => {
   assert.match(raw, /Auto-Submitted: auto-generated/);
   assert.match(raw, /actions\/runs\/1/);
 });
+
+test("vakten larmar bara när utlösaren inte har startat något på ett dygn", async () => {
+  const { watch } = await import("../vakt.mjs");
+  const env = { GITHUB_REPOSITORY: "a/b", GITHUB_TOKEN: "t" };
+  let asked = "";
+  const sent = [];
+  const send = async (o) => sent.push(o);
+  const fetchFor = (n) => async (url) => ((asked = url), { ok: true, json: async () => ({ total_count: n }) });
+  assert.deepEqual(await watch({ env, now: new Date("2026-12-09T10:37:00Z"), fetchImpl: fetchFor(9), send, log: () => {} }), { ok: true, n: 9 });
+  assert.match(asked, /event=workflow_dispatch&created=%3E%3D2026-12-08T08:37:00.000Z/);
+  assert.equal(sent.length, 0);
+  assert.deepEqual(await watch({ env, now: new Date("2026-12-09T10:37:00Z"), fetchImpl: fetchFor(0), send, log: () => {} }), { ok: false, n: 0 });
+  assert.match(sent[0].amne, /utlösaren har slutat/);
+  assert.match(sent[0].rader.join("\n"), /GITHUB_TOKEN i Cloudflare/);
+});

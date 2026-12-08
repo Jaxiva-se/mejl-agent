@@ -48,7 +48,9 @@ export async function report({ env = process.env, ai, now = new Date(), log = co
     }
     await setState(db, "rapport:senast", now.toISOString());
     if (nyaRegler.length) await setState(db, "regler:tillagda", JSON.stringify(tillagda.map((r) => ({ ...r, rapporterad: true }))));
-    await setState(db, `rapport:${messageId}`, JSON.stringify({ vecka, forslag: summary?.forslag ?? [], besvarad: false }));
+    // The text is kept for the reminder: counts, lessons and proposals, no names or content.
+    await setState(db, `rapport:${messageId}`, JSON.stringify({ vecka, forslag: summary?.forslag ?? [], besvarad: false, skapad: now.toISOString(), text }));
+    await setState(db, "rapport:senaste", messageId);
     log(`Veckorapport vecka ${vecka}: ${stats.utkast} utkast, ${stats.lardomar.length} lärdomar, ${summary?.forslag.length ?? 0} förslag på regler`);
     return { vecka, stats, summary, text, messageId };
   } finally {
@@ -56,6 +58,39 @@ export async function report({ env = process.env, ai, now = new Date(), log = co
     if (Object.keys(used).length) await saveUsage(db, new Date().toISOString().slice(0, 10), used).catch(() => {});
     await db.close();
   }
+}
+
+const DAYS = { mån: 1, tis: 2, ons: 3, tor: 4, fre: 5, lör: 6, sön: 7 };
+
+/** Weekday (1 Monday to 7 Sunday) and hour in Sweden. */
+export function swedishTime(now) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("sv-SE", { weekday: "short", hour: "2-digit", hourCycle: "h23", timeZone: "Europe/Stockholm" }).formatToParts(now).map((p) => [p.type, p.value]));
+  return { dag: DAYS[parts.weekday.replace(".", "")], timme: Number(parts.hour) };
+}
+
+/**
+  The reminder: when this week's report has proposals and nobody has replied by Wednesday
+  (MEJL_PAMINNELSE_DAG, 3; "av" turns it off) at 09, the report is put in the inbox once more.
+  A reply to either mail counts. Only once per report. Called by every run; costs two reads.
+*/
+export async function remind({ db, env = process.env, now = new Date(), log = console.log, append }) {
+  if (env.MEJL_PAMINNELSE_DAG === "av") return false;
+  const id = await getState(db, "rapport:senaste");
+  if (!id) return false;
+  const r = JSON.parse((await getState(db, `rapport:${id}`)) || "null");
+  if (!r || r.besvarad || r.paminnelse || !r.forslag?.length || !r.text) return false;
+  const { dag, timme } = swedishTime(now);
+  const days = (now - new Date(r.skapad)) / 86_400_000;
+  if (days > 6 || dag < Number(env.MEJL_PAMINNELSE_DAG || 3) || timme < 9) return false;
+  const messageId = `rapport-${r.vecka}-paminnelse-${now.getTime()}@mejlagenten`;
+  const brevlada = env.MEJL_IMAP_USER;
+  const text = `Påminnelse: veckorapporten nedan har förslag på regler som ingen har svarat på än. Svara på det här mejlet med numren på de regler du vill ha, eller "inga".\n\n${r.text}`;
+  const raw = await composeReport({ till: brevlada, fran: env.MEJL_FRAN || brevlada, svarTill: env.MEJL_RAPPORT_SVAR, vecka: r.vecka, text, messageId, amne: `Påminnelse: veckorapport vecka ${r.vecka}` });
+  await append(raw);
+  await setState(db, `rapport:${messageId}`, JSON.stringify({ vecka: r.vecka, forslag: r.forslag, besvarad: false, huvud: id }));
+  await setState(db, `rapport:${id}`, JSON.stringify({ ...r, paminnelse: now.toISOString(), paminnelse_id: messageId }));
+  log(`Påminnelse om veckorapporten vecka ${r.vecka} ligger i inkorgen.`);
+  return true;
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

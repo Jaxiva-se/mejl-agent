@@ -29,6 +29,7 @@ import { anthropic, composeReply, writeDraft } from "./lib/utkast.js";
 import { takeUsage } from "./lib/claude.js";
 import { sort } from "./lib/sortera.js";
 import { makeSearch } from "./lib/vektor.js";
+import { remind } from "./rapport.mjs";
 
 const RULES = path.join(path.dirname(fileURLToPath(import.meta.url)), "regler.md");
 
@@ -85,6 +86,11 @@ export async function run({ env = process.env, ai, log = console.log } = {}) {
         const datum = new Date().toISOString();
         await setState(db, "regler:tillagda", JSON.stringify([...tillagda, ...added.map((regel) => ({ regel, datum, vecka: rapport.vecka }))].slice(-200)));
         await setState(db, rapport.key, JSON.stringify({ ...rapport, key: undefined, besvarad: true }));
+        // A reply to the reminder answers the report too, and the other way round.
+        for (const other of [rapport.huvud, rapport.paminnelse_id].filter(Boolean).map((k) => `rapport:${k}`)) {
+          const o = JSON.parse((await getState(db, other)) || "null");
+          if (o) await setState(db, other, JSON.stringify({ ...o, besvarad: true }));
+        }
         stats.nyaRegler.push(...added);
       }
       if (last > Number(after)) await setState(db, sentKey, last);
@@ -101,6 +107,9 @@ export async function run({ env = process.env, ai, log = console.log } = {}) {
       // A big first clean-up is done over several days: only mark the day when it is finished.
       if (stats.rensade < 2000) await setState(db, "rensat", today);
     }
+
+    // No reply to this week's report by Wednesday: it goes in the inbox once more.
+    await remind({ db, env, log, append: (raw) => client.append("INBOX", raw) }).catch((e) => log(`Påminnelsen gick inte att lägga: ${e.message}`));
 
     // Where the inbox is right now. The key holds UIDVALIDITY: if the server renumbers the
     // folder, we start over from "now" instead of answering everything again.

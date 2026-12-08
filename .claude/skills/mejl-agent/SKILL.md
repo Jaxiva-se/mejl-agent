@@ -175,5 +175,6 @@ serverns utkastmapp, eller sätt `MEJL_UTKASTMAPP` till den mapp hon använder m
 | Mejlet "Mejlagenten stannade" i inkorgen | En körning misslyckades | Öppna länken i mejlet och läs loggen |
 | Utlösaren startar inget | `PA` är inte `"true"`, eller token saknar Actions: Read and write | Kontrollera wrangler.toml och tokenen, se adminsidans körningar |
 | `MEJL_IMAP_HOST saknas` för en brevlåda under brevlador/ | Secrets saknar brevlådans prefix | Lägg dem med prefixet från brevlada.json |
+| Mejlet "utlösaren har slutat starta körningar" | Tokenen har gått ut eller workern är av | Ny fine-grained token, byt `GITHUB_TOKEN` i workern |
 | `Frågor med svar i arkivet: 0` | Frågorna ligger i olästa mappar | Kör `mappar`, kontrollera `MEJL_UTESLUT` |
 | Spara nya regler stoppas | `main` är skyddad | Ge Actions skrivrätt, eller lägg in reglerna för hand |
