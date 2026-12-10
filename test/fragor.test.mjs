@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { allmannaSvar, fragor, lagg, RUTA_SLUT, RUTA_START, svarPaFragor, utanFragor } from "../lib/fragor.js";
+import { allmannaSvar, fragor, lagg, namnIHalsning, RUTA_SLUT, RUTA_START, svarPaFragor, utanFragor } from "../lib/fragor.js";
 import { words } from "../lib/larande.js";
 
 test("frågorna samlas i en ruta överst, och texten till kunden står hel under", () => {
@@ -54,4 +54,22 @@ test("svaren läses med strukturerat svar, och ett trasigt svar blir ett fel", a
   assert.match(calls[0].messages[0].content, /<fragor>\n1\. Pris\?\n<\/fragor>/);
   assert.match(calls[0].messages[0].content, /\[telefon\]/, "det skickade svaret maskeras");
   await assert.rejects(svarPaFragor({ client: client({ x: 1 }), model: "m", fragor: ["Pris?"], utkast: "", skickat: "" }));
+});
+
+test("en fråga på egen rad längre ner blir kvar som hänvisning, så luckan syns", () => {
+  const { svar, fragor: lista } = lagg("[[FRÅGA: Pris?]]\nHej X,\n\nTack för ditt mejl.\n\n[[FRÅGA: svar på klagomålet]]\n\nVänliga hälsningar");
+  assert.deepEqual(lista, ["Pris?", "svar på klagomålet"]);
+  assert.equal(svar, "Hej X,\n\nTack för ditt mejl.\n\n[[se fråga 2]]\n\nVänliga hälsningar");
+});
+
+test("kundens nummer känns igen med +46 och med 0, och avsändaren och namnet räknas som kundens", () => {
+  const rule = (regel) => ({ svar: [{ fraga: 1, regel, allmant: true }] });
+  assert.deepEqual(allmannaSvar(rule("Ring 070-123 45 67."), 1, { kund: "Hälsningar, +46 70 123 45 67" }), []);
+  assert.deepEqual(allmannaSvar(rule("Ring +46 70 123 45 67."), 1, { kund: "Ring 070-123 45 67" }), []);
+  assert.deepEqual(allmannaSvar(rule("Ring kontoret på 08-123 456 78."), 1, { kund: "Ring 070-123 45 67" }), ["Ring kontoret på 08-123 456 78."]);
+  assert.deepEqual(allmannaSvar(rule("Svara anna@example.com."), 1, { kund: "anna@example.com\nHej, vill avboka" }), []);
+  assert.deepEqual(allmannaSvar(rule("Anna Svensson får full återbetalning."), 1, { namn: namnIHalsning("Hej Anna Svensson,\n\nTack") }), []);
+  assert.deepEqual(namnIHalsning("Hej och tack för ditt mejl!"), []);
+  assert.deepEqual(namnIHalsning("Hej Dan :)"), ["dan"]);
+  assert.deepEqual(namnIHalsning("Tack för ditt mejl, Dan"), []);
 });
