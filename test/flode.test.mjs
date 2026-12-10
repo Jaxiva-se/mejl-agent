@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { ImapFlow } from "imapflow";
@@ -60,7 +60,10 @@ async function setup(t, store = storage()) {
 }
 
 /** Which form a request asks for: a lesson or a draft. */
-const kind = (req) => (req.output_config?.format?.schema?.properties?.lardom ? "lardom" : "svar");
+const kind = (req) => {
+  const p = req.output_config?.format?.schema?.properties ?? {};
+  return p.lardom ? "lardom" : p.svar?.type === "array" ? "fragor" : "svar";
+};
 
 /** A stand-in for Claude that records what it was asked and answers with JSON, as structured outputs do. */
 function fakeAi(answer) {
@@ -166,7 +169,8 @@ test("körningen: börjar från nu, skriver utkast i tråden och gör inget två
   assert.equal(d.mail.till, "dan@example.com");
   assert.equal(d.mail.fran, "info@exempel.se");
   assert.equal(d.mail.amne, "Re: Byta kurs?");
-  assert.match(d.mail.text, /^Hej Dan,\n\nDet går bra att byta i mån av plats\. \[\[FRÅGA: finns det plats i Salsa 1\?\]\]/);
+  // The question is in a box at the top, and the text to the customer below it shows where the answer goes.
+  assert.match(d.mail.text, /^==== INNAN DU SKICKAR: svara i texten nedan och ta bort hela rutan ====\n1\. finns det plats i Salsa 1\?\n==== SLUT PÅ RUTAN ====\n\nHej Dan,\n\nDet går bra att byta i mån av plats\. \[\[se fråga 1\]\]/);
   assert.match(d.raw, /> Hej, jag vill byta kurs till salsa/);
 
   // The archive has the new mails, and the draft is recorded for the comparison in step 3.
@@ -270,6 +274,7 @@ test("lärandet: skickade svar läses in och jämförs med utkasten", async (t) 
   const DRAFT_1 = "Hej Gus,\n\nDet finns ett parkeringshus i närheten av studion.\n\nVänliga hälsningar\nExempelbolaget";
   const ai = fakeAi((req) => {
     if (kind(req) === "lardom") return { typ: "regel", lardom: "Återbetalning ges bara före kursstart.", regelforslag: "Återbetalning ges bara före kursstart." };
+    if (kind(req) === "fragor") return { svar: [{ fraga: 1, regel: "Avbokning före kursstart ger full ersättning.", allmant: true }] };
     const c = req.messages[0].content;
     if (/Tack för senast/.test(c)) return { atgard: "hoppa_over", kategori: "tack", svar: "", skal: "Ett tack." };
     if (/Pengar tillbaka/.test(c)) return { atgard: "utkast", kategori: "återbetalning", svar: "Hej Hel,\n\n[[FRÅGA: gäller återbetalning?]]\n\nVänliga hälsningar", skal: "Okänd regel." };
@@ -290,11 +295,21 @@ test("lärandet: skickade svar läses in och jämförs med utkasten", async (t) 
   assert.equal(stats.skickade, 3);
   assert.equal(stats.jamforda, 3);
   assert.deepEqual(stats.grader, { "skickat nästan som det var": 1, omskrivet: 1, "missat svar": 1 });
-  assert.equal(ai.calls.length - before, 2, "modellen frågas bara när svaret ändrats");
+  assert.equal(ai.calls.length - before, 3, "modellen frågas bara när svaret ändrats, och om svaren på utkastets frågor");
   const asked = ai.calls.slice(before).map((r) => r.messages[0].content);
-  assert.match(asked[0], /<utkast>\nHej Hel,/);
-  assert.match(asked[0], /<skickat>\nHej Hel,\n\nPengarna betalas tillbaka/);
-  assert.doesNotMatch(asked[0], /skrev Gus/);
+  // First the answers to the draft's question, then the lesson.
+  assert.match(asked[0], /<fragor>\n1\. gäller återbetalning\?\n<\/fragor>/);
+  assert.match(asked[0], /<utkast>\nHej Hel,\n\n\nVänliga|<utkast>\nHej Hel,/);
+  assert.doesNotMatch(asked[0], /INNAN DU SKICKAR/, "rutan är inte en del av svaret till kunden");
+  assert.match(asked[1], /<utkast>\nHej Hel,/);
+  assert.match(asked[1], /<skickat>\nHej Hel,\n\nPengarna betalas tillbaka/);
+  assert.doesNotMatch(asked[1], /skrev Gus/);
+
+  // The general answer is kept in regler.md, under its own heading, and the next draft reads it.
+  assert.deepEqual(stats.nyaSvar, ["Avbokning före kursstart ger full ersättning."]);
+  const regler = await readFile(env.MEJL_REGLER, "utf8");
+  assert.match(regler, /## Svar på agentens frågor\n\n.+\n\n- Avbokning före kursstart ger full ersättning\.\n$/);
+  assert.match(summary(stats), /Sparade svar på agentens frågor:\n- Avbokning före kursstart ger full ersättning\./);
 
   const db = await open(env);
   t.after(() => db.close());
@@ -319,7 +334,7 @@ test("lärandet: skickade svar läses in och jämförs med utkasten", async (t) 
   // Nothing new: nothing read, nothing compared twice.
   stats = await run({ env, ai, log: () => {} });
   assert.deepEqual({ skickade: stats.skickade, jamforda: stats.jamforda }, { skickade: 0, jamforda: 0 });
-  assert.equal(ai.calls.length - before, 2);
+  assert.equal(ai.calls.length - before, 3);
 });
 
 test("mappen hämtas i omgångar, i UID-ordning, och hoppar över det som redan finns", async (t) => {

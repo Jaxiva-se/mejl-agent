@@ -179,7 +179,8 @@ jobs:
         if: (github.event_name == 'schedule' && github.event.schedule == '13 8-16 * * *') || inputs.lage == 'kor'
         run: node kor.mjs
       - name: Spara nya regler
-        # Only when a reply to the weekly report added rules. A push with this workflow's own
+        # Only when a reply to the weekly report added rules, or answers to the agent's questions
+        # were saved (kor.mjs). A push with this workflow's own
         # token starts no other workflow, so the site is not rebuilt for it.
         if: always() && ((github.event_name == 'schedule' && github.event.schedule == '13 8-16 * * *') || inputs.lage == 'kor')
         working-directory: ${{ github.workspace }}
@@ -188,7 +189,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add "${{ matrix.b.dir }}/regler.md"
-          git commit -m "Mejlagenten: nya regler från svar på veckorapporten"
+          git commit -m "Mejlagenten: nya regler och svar på agentens frågor"
           for i in 1 2 3; do
             git pull --rebase origin "$GITHUB_REF_NAME" && git push origin "HEAD:$GITHUB_REF_NAME" && exit 0
             sleep 5
