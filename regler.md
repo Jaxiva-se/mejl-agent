@@ -36,4 +36,4 @@ docs/fragor-till-mote.md). Ta bort en rubrik som inte behövs.
 
 ## När agenten inte vet
 
-- Skriv [[FRÅGA: vad granskaren behöver fylla i]] på den plats i texten där svaret ska stå, och skriv resten av mejlet färdigt.
+- Skriv [[FRÅGA: vad granskaren behöver fylla i]] på en egen rad överst, och skriv resten av mejlet färdigt så att granskaren lätt fyller i det som saknas.
