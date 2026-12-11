@@ -22,6 +22,7 @@ import { getState, hasDraft, maxUid, open, prune, saveDraft, saveMail, saveUsage
 import { appendDraft, connect, ensureFolder, findFolder, flaggedIds, readFolder } from "./lib/imap.js";
 import { knowledge } from "./lib/kunskap.js";
 import { compareAll } from "./lib/larande.js";
+import { lagg } from "./lib/fragor.js";
 import { appendRules, interpretReply } from "./lib/regelsvar.js";
 import { ftsQuery, parseMail, skipReason } from "./lib/text.js";
 import { composeReply, writeDraft } from "./lib/utkast.js";
@@ -32,6 +33,10 @@ import { makeSearch } from "./lib/vektor.js";
 import { remind } from "./rapport.mjs";
 
 const RULES = path.join(path.dirname(fileURLToPath(import.meta.url)), "regler.md");
+
+/** The heading in regler.md under which the answers to the agent's questions are kept. */
+export const SVAR_RUBRIK = "## Svar på agentens frågor";
+const SVAR_OM = "Svar som kontoret gav på agentens frågor i utkasten, sparade av agenten så att den inte frågar igen. Ändra eller ta bort dem som andra regler.";
 
 /** The stored weekly report a mail replies to, or null. */
 async function reportFor(db, svarPa) {
@@ -46,7 +51,7 @@ export async function run({ env = process.env, ai, log = console.log } = {}) {
   const max = Number(env.MEJL_MAX || 10);
   const fran = env.MEJL_FRAN || env.MEJL_IMAP_USER;
   const egna = [env.MEJL_IMAP_USER, ...(env.MEJL_EGNA || "").split(",")].map((s) => (s ?? "").trim().toLowerCase()).filter(Boolean);
-  const stats = { nya: 0, utkast: 0, hoppade: 0, fel: 0, kategorier: {}, skal: {}, skickade: 0, jamforda: 0, grader: {}, larfel: 0, nyaRegler: [], rensade: 0, forbrukning: {} };
+  const stats = { nya: 0, utkast: 0, hoppade: 0, fel: 0, kategorier: {}, skal: {}, skickade: 0, jamforda: 0, grader: {}, larfel: 0, nyaRegler: [], nyaSvar: [], rensade: 0, forbrukning: {} };
 
   const db = await open(env);
   const client = connect(env);
@@ -96,6 +101,7 @@ export async function run({ env = process.env, ai, log = console.log } = {}) {
       stats.skickade = batch.length;
       const learned = await compareAll(db, { ai: () => (ai ??= makeAi(env)), model, max });
       Object.assign(stats, { jamforda: learned.jamforda, grader: learned.grader, larfel: learned.fel });
+      if (learned.svar.length) stats.nyaSvar = await appendRules(env.MEJL_REGLER || RULES, learned.svar, { rubrik: SVAR_RUBRIK, om: SVAR_OM });
     }
 
     // Once a day: mail older than the retention time (MEJL_SPARA_DAGAR, 730) leaves the archive.
@@ -167,8 +173,10 @@ export async function run({ env = process.env, ai, log = console.log } = {}) {
           const svar = sorted && !sorted.svarBehovs
             ? { atgard: "hoppa_over", kategori: sorted.kategori, svar: "", skal: sorted.skal, modell: sortModel }
             : { ...(await writeDraft({ client: ai, model, kunskap, mejl, tidigare, trad })), modell: model };
+          // Questions to the reviewer go in a box at the top; the text to the customer stays whole below it.
+          const lagt = svar.atgard === "utkast" ? lagg(svar.svar) : { text: "", svar: "", fragor: [] };
           if (svar.atgard === "utkast") {
-            await appendDraft(client, drafts, await composeReply({ fran, mejl, svar: svar.svar, signatur }));
+            await appendDraft(client, drafts, await composeReply({ fran, mejl, svar: lagt.text, signatur }));
             stats.utkast++;
           } else {
             stats.hoppade++;
@@ -176,7 +184,7 @@ export async function run({ env = process.env, ai, log = console.log } = {}) {
             stats.skal[why] = (stats.skal[why] ?? 0) + 1;
           }
           stats.kategorier[svar.kategori] = (stats.kategorier[svar.kategori] ?? 0) + 1;
-          await saveDraft(db, { messageId: mejl.messageId, atgard: svar.atgard, kategori: svar.kategori, modell: svar.modell, text: svar.svar, skal: svar.skal, kallor: tidigare.map((t) => t.id) });
+          await saveDraft(db, { messageId: mejl.messageId, atgard: svar.atgard, kategori: svar.kategori, modell: svar.modell, text: svar.atgard === "utkast" ? lagt.svar : svar.svar, skal: svar.skal, kallor: tidigare.map((t) => t.id), fragor: lagt.fragor });
         }
       } catch (e) {
         // One broken mail must not stop the inbox. It is recorded so it can be found again.
@@ -208,6 +216,7 @@ export function summary(stats) {
     stats.rensade ? `Rensade ur arkivet (äldre än lagringstiden): ${stats.rensade}` : "",
     Object.keys(stats.forbrukning ?? {}).length ? `Anrop till Claude:\n${Object.entries(stats.forbrukning).map(([m, u]) => `- ${m}: ${u.anrop}`).join("\n")}` : "",
     stats.nyaRegler?.length ? `Nya regler från svar på veckorapporten:\n${stats.nyaRegler.map((r) => `- ${r}`).join("\n")}` : "",
+    stats.nyaSvar?.length ? `Sparade svar på agentens frågor:\n${stats.nyaSvar.map((r) => `- ${r}`).join("\n")}` : "",
   ].filter(Boolean).join("\n\n");
 }
 

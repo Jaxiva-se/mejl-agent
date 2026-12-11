@@ -43,8 +43,14 @@ Se [Välja AI-tjänst och databas](#välja-ai-tjänst-och-databas).
    lärt sig och numrerade förslag på regler. Svarar man från brevlådan med numren
    läggs de in i `regler.md` vid nästa körning, och filen sparas i repot.
 
-Det agenten inte vet skriver den som `[[FRÅGA: ...]]` i utkastet. Ta bort markeringen innan du
-skickar.
+Det agenten inte vet frågar den om. Frågorna står numrerade i en ruta överst i utkastet
+("INNAN DU SKICKAR"), och svaret till kunden står färdigt under. Svara i texten och ta bort hela
+rutan innan du skickar. Står en fråga ändå inne i en mening syns `[[se fråga 1]]` där svaret ska in.
+
+När du har skickat läser agenten vad du svarade på frågorna. Svar som gäller alla kunder, som ett
+pris eller hur något går till, läggs sist i `regler.md` under "Svar på agentens frågor", så att
+agenten inte frågar igen. Svar som bara gäller en kund sparas inte. Ändra eller ta bort ett svar
+där som andra regler.
 
 ## Vad agenten vet
 
