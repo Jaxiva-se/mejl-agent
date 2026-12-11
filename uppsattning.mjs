@@ -1,31 +1,42 @@
 #!/usr/bin/env node
 /*
-  Lägger in secrets och variabler i GitHub åt dig, i stället för att klistra in dem för hand.
-  Körs på din egen dator i det här repot, med GitHubs kommandoverktyg inloggat (gh auth login):
+  Lägger in secrets och variabler åt dig, i stället för att klistra in dem för hand.
 
-    node uppsattning.mjs
+    node uppsattning.mjs          till GitHub (GitHubs kommandoverktyg inloggat: gh auth login)
+    node uppsattning.mjs --env    till filen .env, för egen server (docs/egen-server.md)
 
-  Frågar efter ett värde i taget. Lösenord och nycklar syns inte när du skriver, skrivs aldrig
-  till någon fil och skickas bara till GitHub. Tom rad hoppar över ett värde (det som redan
-  finns i GitHub ändras inte).
+  Frågar först vilken AI-tjänst och vilken databas, sedan efter ett värde i taget. Lösenord och
+  nycklar syns inte när du skriver och skickas bara till GitHub (eller .env, som aldrig checkas
+  in). Tom rad hoppar över ett värde (det som redan finns ändras inte).
 */
 import { spawnSync } from "node:child_process";
+import { chmod, readFile, writeFile } from "node:fs/promises";
 import readline from "node:readline";
 
-const SECRETS = [
+const AI = {
+  claude: [["ANTHROPIC_API_KEY", "Nyckeln från console.anthropic.com", true]],
+  openai: [["OPENAI_API_KEY", "Nyckeln från platform.openai.com", true]],
+  mistral: [["MISTRAL_API_KEY", "Nyckeln från console.mistral.ai", true]],
+};
+const DATABASES = {
+  d1: [
+    ["MEJL_D1_DATABASE_ID", "D1-databasens id (Cloudflare, D1, databasen)", false],
+    ["MEJL_CLOUDFLARE_API_TOKEN", "Cloudflare-nyckeln med bara D1: Edit", true],
+    ["CLOUDFLARE_ACCOUNT_ID", "Cloudflare-kontots id (Account home)", false],
+  ],
+  mysql: [["MEJL_DATABAS_URL", "mysql://användare:lösenord@server:3306/databas", true]],
+  postgres: [["MEJL_DATABAS_URL", "postgres://användare:lösenord@server:5432/databas", true]],
+  fil: [],
+};
+const MAILBOX = [
   ["MEJL_IMAP_HOST", "IMAP-servern, till exempel mail.er-doman.se", false],
   ["MEJL_IMAP_USER", "Brevlådans adress", false],
   ["MEJL_IMAP_PASSWORD", "Brevlådans lösenord", true],
-  ["MEJL_D1_DATABASE_ID", "D1-databasens id (Cloudflare, D1, databasen)", false],
-  ["MEJL_CLOUDFLARE_API_TOKEN", "Cloudflare-nyckeln med bara D1: Edit", true],
-  ["CLOUDFLARE_ACCOUNT_ID", "Cloudflare-kontots id (Account home)", false],
-  ["ANTHROPIC_API_KEY", "Nyckeln från console.anthropic.com", true],
 ];
 const VARIABLES = [
   ["MEJL_FRAN", "Avsändaren kunden ser, till exempel Företaget <info@er-doman.se>"],
   ["MEJL_UTESLUT", "Mappar som aldrig läses, kommaseparerade (kör läget mappar först om du är osäker)"],
 ];
-
 function ask(question, hidden) {
   return new Promise((resolve) => {
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: true });
@@ -47,23 +58,57 @@ function gh(args, input) {
   if (r.status !== 0) throw new Error((r.stderr || "").trim() || `gh ${args[0]} misslyckades`);
 }
 
+async function choose(question, options, fallback) {
+  for (;;) {
+    const v = ((await ask(`${question} (${options.join(", ")}; tomt är ${fallback})`, false)) || fallback).toLowerCase();
+    const key = v === "mariadb" ? "mysql" : v;
+    if (options.includes(v)) return key;
+    console.log(`  Välj ett av: ${options.join(", ")}`);
+  }
+}
+
+/** Sets KEY=value lines in .env, keeping the other lines. */
+async function writeEnv(values) {
+  const old = await readFile(".env", "utf8").catch(() => "");
+  const lines = old.split("\n").filter((l) => l && !Object.hasOwn(values, l.split("=")[0]));
+  // Single quotes keep a password exactly as typed; Node reads them without escapes.
+  const quote = (v) => (!v.includes("'") ? `'${v}'` : !v.includes('"') ? `"${v}"` : `\`${v}\``);
+  for (const [k, v] of Object.entries(values)) lines.push(`${k}=${quote(v)}`);
+  await writeFile(".env", lines.join("\n") + "\n", { mode: 0o600 });
+  await chmod(".env", 0o600);
+}
+
 async function main() {
-  gh(["auth", "status"]);
-  console.log("Secrets (lösenord och nycklar syns inte när du skriver):");
-  for (const [name, help, hidden] of SECRETS) {
+  const toEnv = process.argv.includes("--env");
+  if (!toEnv) gh(["auth", "status"]);
+  const ai = await choose("AI-tjänst", ["claude", "openai", "mistral"], "claude");
+  const db = await choose("Databas", toEnv ? ["d1", "mysql", "mariadb", "postgres", "fil"] : ["d1", "mysql", "mariadb", "postgres"], "d1");
+  const variables = { MEJL_AI: ai === "claude" ? "" : ai, MEJL_DATABAS: db === "d1" ? "" : db };
+  if (ai !== "claude") variables.MEJL_MODELL = await ask(`MEJL_MODELL (vilken ${ai}-modell som skriver utkasten${ai === "mistral" ? ", tomt är mistral-large-latest" : ""})`, false);
+  const envValues = {};
+
+  console.log("\nSecrets (lösenord och nycklar syns inte när du skriver):");
+  for (const [name, help, hidden] of [...MAILBOX, ...AI[ai], ...DATABASES[db]]) {
     const value = await ask(`${name} (${help})`, hidden);
     if (!value) continue;
-    gh(["secret", "set", name], value);
+    if (toEnv) envValues[name] = value;
+    else gh(["secret", "set", name], value);
     console.log(`  ✓ ${name}`);
   }
   console.log("\nVariabler:");
-  for (const [name, help] of VARIABLES) {
-    const value = await ask(`${name} (${help})`, false);
+  for (const [name, help] of VARIABLES) variables[name] = await ask(`${name} (${help})`, false);
+  for (const [name, value] of Object.entries(variables)) {
     if (!value) continue;
-    gh(["variable", "set", name, "--body", value]);
+    if (toEnv) envValues[name] = value;
+    else gh(["variable", "set", name, "--body", value]);
     console.log(`  ✓ ${name}`);
   }
-  console.log("\nKlart. Kör nu Actions, Mejlagenten, Run workflow, läge kontroll.");
+  if (toEnv) {
+    await writeEnv(envValues);
+    console.log("\nKlart, sparat i .env. Kör nu: node --env-file=.env kontroll.mjs");
+  } else {
+    console.log("\nKlart. Kör nu Actions, Mejlagenten, Run workflow, läge kontroll.");
+  }
 }
 
 main().catch((e) => {

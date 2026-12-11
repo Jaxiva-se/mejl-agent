@@ -9,10 +9,9 @@
   Varje körning läser också nya mejl i skickat till arkivet och jämför kontorets svar med
   agentens utkast (lib/larande.js).
 
-  Miljö: MEJL_IMAP_HOST, MEJL_IMAP_USER, MEJL_IMAP_PASSWORD, ANTHROPIC_API_KEY, och för databasen
-  MEJL_D1_DATABASE_ID, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN. Valfritt: MEJL_UTKASTMAPP,
-  MEJL_FRAN, MEJL_EGNA (våra egna adresser, kommaseparerade), MEJL_MAX (mejl per körning, 10),
-  CLAUDE_MODEL.
+  Miljö: MEJL_IMAP_HOST, MEJL_IMAP_USER, MEJL_IMAP_PASSWORD, AI-tjänsten (lib/ai.js: MEJL_AI och
+  dess nyckel) och databasen (lib/db.js: MEJL_DATABAS). Valfritt: MEJL_UTKASTMAPP, MEJL_FRAN,
+  MEJL_EGNA (våra egna adresser, kommaseparerade), MEJL_MAX (mejl per körning, 10), MEJL_MODELL.
 
   Skriver bara antal och kategorier, aldrig avsändare eller innehåll.
 */
@@ -25,7 +24,8 @@ import { knowledge } from "./lib/kunskap.js";
 import { compareAll } from "./lib/larande.js";
 import { appendRules, interpretReply } from "./lib/regelsvar.js";
 import { ftsQuery, parseMail, skipReason } from "./lib/text.js";
-import { anthropic, composeReply, writeDraft } from "./lib/utkast.js";
+import { composeReply, writeDraft } from "./lib/utkast.js";
+import { makeAi, models } from "./lib/ai.js";
 import { takeUsage } from "./lib/claude.js";
 import { sort } from "./lib/sortera.js";
 import { makeSearch } from "./lib/vektor.js";
@@ -41,13 +41,12 @@ async function reportFor(db, svarPa) {
 }
 
 export async function run({ env = process.env, ai, log = console.log } = {}) {
-  const model = env.CLAUDE_MODEL || "claude-sonnet-5-5";
+  // The small sorting model sorts out mail needing no answer; "" when MEJL_SORTERA_MODELL=av.
+  const { main: model, sort: sortModel } = models(env);
   const max = Number(env.MEJL_MAX || 10);
   const fran = env.MEJL_FRAN || env.MEJL_IMAP_USER;
   const egna = [env.MEJL_IMAP_USER, ...(env.MEJL_EGNA || "").split(",")].map((s) => (s ?? "").trim().toLowerCase()).filter(Boolean);
   const stats = { nya: 0, utkast: 0, hoppade: 0, fel: 0, kategorier: {}, skal: {}, skickade: 0, jamforda: 0, grader: {}, larfel: 0, nyaRegler: [], rensade: 0, forbrukning: {} };
-  // The small model that sorts out mail needing no answer. "av" turns the step off.
-  const sortModel = env.MEJL_SORTERA_MODELL || "claude-haiku-5-5";
 
   const db = await open(env);
   const client = connect(env);
@@ -80,7 +79,7 @@ export async function run({ env = process.env, ai, log = console.log } = {}) {
       if (batch.length) await saveMail(db, batch);
       for (const { m, rapport } of replies) {
         if (rapport.besvarad || !rapport.forslag?.length) continue;
-        const { regler } = await interpretReply({ client: (ai ??= anthropic(env)), model, forslag: rapport.forslag, svar: m.text });
+        const { regler } = await interpretReply({ client: (ai ??= makeAi(env)), model, forslag: rapport.forslag, svar: m.text });
         const added = await appendRules(env.MEJL_REGLER || RULES, regler, { vecka: rapport.vecka });
         const tillagda = JSON.parse((await getState(db, "regler:tillagda")) || "[]");
         const datum = new Date().toISOString();
@@ -95,7 +94,7 @@ export async function run({ env = process.env, ai, log = console.log } = {}) {
       }
       if (last > Number(after)) await setState(db, sentKey, last);
       stats.skickade = batch.length;
-      const learned = await compareAll(db, { ai: () => (ai ??= anthropic(env)), model, max });
+      const learned = await compareAll(db, { ai: () => (ai ??= makeAi(env)), model, max });
       Object.assign(stats, { jamforda: learned.jamforda, grader: learned.grader, larfel: learned.fel });
     }
 
@@ -159,10 +158,10 @@ export async function run({ env = process.env, ai, log = console.log } = {}) {
           const why = skip || "har redan ett utkast";
           stats.skal[why] = (stats.skal[why] ?? 0) + 1;
         } else {
-          ai ??= anthropic(env);
+          ai ??= makeAi(env);
           // A cheap first look: mail that needs no answer never reaches the bigger model.
           let sorted = null;
-          if (sortModel !== "av") sorted = await sort({ client: ai, model: sortModel, regler: kunskap.regler, mejl }).catch(() => null);
+          if (sortModel) sorted = await sort({ client: ai, model: sortModel, regler: kunskap.regler, mejl }).catch(() => null);
           const tidigare = sorted && !sorted.svarBehovs ? [] : await search.find({ amne: mejl.amne, text: mejl.text, messageId: mejl.messageId });
           const trad = sorted && !sorted.svarBehovs ? [] : (await threadMails(db, [...mejl.references, mejl.svarPa])).filter((t) => t.message_id !== mejl.messageId);
           const svar = sorted && !sorted.svarBehovs

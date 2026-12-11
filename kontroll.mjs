@@ -7,14 +7,26 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { open } from "./lib/db.js";
+import { databaseKind, open } from "./lib/db.js";
+import { aiKeyName, aiName, makeAi, models } from "./lib/ai.js";
 import { connect, findFolder } from "./lib/imap.js";
-import { anthropic } from "./lib/claude.js";
 import { knowledge } from "./lib/kunskap.js";
-import { workersAi } from "./lib/vektor.js";
+import { embedder, vectorModel } from "./lib/vektor.js";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
-const SECRETS = ["MEJL_IMAP_HOST", "MEJL_IMAP_USER", "MEJL_IMAP_PASSWORD", "ANTHROPIC_API_KEY", "MEJL_D1_DATABASE_ID", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"];
+/** The secrets this setup needs: the mailbox, the database that is chosen and the AI service's key. */
+export function neededSecrets(env) {
+  const db = { d1: ["MEJL_D1_DATABASE_ID", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"], mysql: ["MEJL_DATABAS_URL"], postgres: ["MEJL_DATABAS_URL"], fil: [] };
+  let kind = "fil";
+  try {
+    kind = databaseKind(env);
+  } catch {}
+  let key = "ANTHROPIC_API_KEY";
+  try {
+    key = aiKeyName(env);
+  } catch {}
+  return ["MEJL_IMAP_HOST", "MEJL_IMAP_USER", "MEJL_IMAP_PASSWORD", key, ...db[kind]];
+}
 
 export async function check({ env = process.env, ai, log = console.log, ...deps } = {}) {
   const rows = [];
@@ -22,7 +34,7 @@ export async function check({ env = process.env, ai, log = console.log, ...deps 
   const bad = (text) => rows.push({ ok: false, text });
   const warn = (text) => rows.push({ ok: true, varning: true, text });
 
-  const missing = SECRETS.filter((k) => !env[k]);
+  const missing = neededSecrets(env).filter((k) => !env[k]);
   if (missing.length) bad(`Secrets saknas: ${missing.join(", ")}`);
   else ok("Alla secrets finns");
 
@@ -54,33 +66,42 @@ export async function check({ env = process.env, ai, log = console.log, ...deps 
     const [r] = await db.query("SELECT COUNT(*) AS n FROM mejl");
     await db.close();
     ok(`Databasen svarar (${db.namn}), arkivet har ${r?.n ?? 0} mejl`);
-    if (db.namn !== "d1") warn("Ingen D1-databas: arkivet hamnar i en lokal fil.");
+    // On GitHub the computer is wiped after each run, so a file would lose the archive.
+    if (db.namn === "fil" && env.GITHUB_ACTIONS === "true") bad("Databasen är en fil, och den försvinner efter varje körning på GitHub. Välj d1, mysql eller postgres med MEJL_DATABAS.");
+    else if (db.namn === "fil") warn(`Databasen är filen ${env.MEJL_DB || ".mejl.sqlite"}. Ta säkerhetskopior av den.`);
   } catch (e) {
     bad(`Databasen: ${e.message}`);
   }
 
-  // Claude: the key and both models.
-  if (env.ANTHROPIC_API_KEY || ai) {
-    const client = ai ?? anthropic(env);
-    const models = [env.CLAUDE_MODEL || "claude-sonnet-5-5", ...(env.MEJL_SORTERA_MODELL === "av" ? [] : [env.MEJL_SORTERA_MODELL || "claude-haiku-5-5"])];
-    for (const m of models) {
-      try {
-        await client.models.retrieve(m);
-        ok(`Claude: nyckeln fungerar och modellen ${m} finns`);
-      } catch (e) {
-        bad(`Claude, modellen ${m}: ${e.status === 401 ? "nyckeln fungerar inte" : e.message}`);
+  // The AI service: the key and the models.
+  if (env[aiKeyName(env)] || ai) {
+    const namn = aiName(env);
+    try {
+      const client = ai ?? makeAi(env);
+      const { main, sort } = models(env);
+      for (const m of [...new Set([main, sort].filter(Boolean))]) {
+        try {
+          await client.models.retrieve(m);
+          ok(`${namn}: nyckeln fungerar och modellen ${m} finns`);
+        } catch (e) {
+          bad(`${namn}, modellen ${m}: ${e.status === 401 ? "nyckeln fungerar inte" : e.message}`);
+        }
       }
+    } catch (e) {
+      bad(`${namn}: ${e.message}`);
     }
   }
 
   // Meaning search, when it is on.
-  if (env.MEJL_VEKTOR === "på") {
+  if (env.MEJL_VEKTOR && env.MEJL_VEKTOR !== "av") {
     try {
-      const [v] = await (deps.embed ?? workersAi({ accountId: env.CLOUDFLARE_ACCOUNT_ID, token: env.CLOUDFLARE_API_TOKEN }))(["prov"]);
-      if (v?.length) ok(`Sökningen på innebörd fungerar (${v.length} dimensioner)`);
+      const modell = vectorModel(env);
+      const [v] = await (deps.embed ?? embedder(env).embed)(["prov"]);
+      if (v?.length) ok(`Sökningen på innebörd fungerar (${modell}, ${v.length} dimensioner)`);
       else bad("Sökningen på innebörd gav inget svar");
     } catch (e) {
-      bad(`Sökningen på innebörd: ${e.message}. Cloudflare-nyckeln behöver Workers AI: Read`);
+      const cf = ["på", "cloudflare"].includes(env.MEJL_VEKTOR) ? ". Cloudflare-nyckeln behöver Workers AI: Read" : "";
+      bad(`Sökningen på innebörd: ${e.message}${cf}`);
     }
   }
 

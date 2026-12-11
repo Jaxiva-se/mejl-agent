@@ -1,6 +1,6 @@
 ---
 name: mejl-agent
-description: Sätter upp mejlagenten för en ny brevlåda steg för steg (Cloudflare D1, secrets, mappar, prov, import, startpunkt), gör förmågekartan ur koden till kundens tjänst, tar fram frågor till den som sköter mejlen och skriver regler.md från mötets transkribering. Använd när någon vill sätta upp, flytta eller felsöka mejlagenten, eller ge den regler och kunskap.
+description: Sätter upp mejlagenten för en ny brevlåda steg för steg (AI-tjänst, databas, secrets, mappar, prov, import, startpunkt), gör förmågekartan ur koden till kundens tjänst, tar fram frågor till den som sköter mejlen och skriver regler.md från mötets transkribering. Använd när någon vill sätta upp, flytta eller felsöka mejlagenten, eller ge den regler och kunskap.
 ---
 
 # Sätta upp mejlagenten
@@ -32,8 +32,13 @@ Fråga efter, och notera i `docs/installation.md` (skapa filen, inga hemligheter
 - Om de har en egen tjänst eller app med kod som kunderna använder (för steg 5), och var
   koden finns: ett GitHub-repo (`ägare/namn`), en lokal mapp, eller ingen.
 - Deras webbplats.
+- Vilken AI-tjänst (Claude, OpenAI eller Mistral) och vilken databas (Cloudflare D1, MySQL,
+  MariaDB, Postgres), och om agenten ska köras på GitHub eller en egen server. Har de inga
+  önskemål: Claude, D1 och GitHub. Förklara valen med tabellerna i README, Välja AI-tjänst och
+  databas. Kräver de att allt stannar i EU: Mistral och en databas inom EU. Egen server:
+  `docs/egen-server.md` i stället för GitHub-stegen nedan.
 
-## Steg 2: Cloudflare, Anthropic och secrets
+## Steg 2: AI-tjänst, databas och secrets
 
 Ska installationen sköta mer än en brevlåda: gör en mapp per brevlåda under `brevlador/` (README,
 Flera brevlådor) och ge secrets brevlådans prefix. Kunskap, mallar, regler och signatur ligger
@@ -41,9 +46,14 @@ då i brevlådans mapp, och varje steg nedan görs per brevlåda (fältet brevla
 
 Led användaren genom README, steg 2 till 6. Kan användaren köra kommandon på sin dator: låt
 dem köra `node uppsattning.mjs` i stället för att klistra in secrets och variabler för hand.
-Kör sedan läget `kontroll` och gå igenom raderna: ✗ måste rättas, ! bör rättas. Kontrollera:
-- D1-databasen skapas med jurisdiktion EU.
-- Cloudflare-nyckeln har bara Account, D1, Edit.
+Uppsättningen frågar efter AI-tjänst och databas först. Kör sedan läget `kontroll` och gå
+igenom raderna: ✗ måste rättas, ! bör rättas. Kontrollera:
+- Med D1: databasen skapas med jurisdiktion EU, och Cloudflare-nyckeln har bara Account, D1, Edit.
+- Med MySQL, MariaDB eller Postgres: en egen databasanvändare med rätt bara till agentens
+  databas, `MEJL_DATABAS` som variabel och `MEJL_DATABAS_URL` som secret. Kör agenten på GitHub
+  måste databasen tillåta anslutningar utifrån (cPanel: Remote MySQL).
+- Med OpenAI: `MEJL_MODELL` är satt. Med OpenAI eller Mistral: säg att kostnaden i veckorapporten
+  bara visas i tokens, och att Mistral inte läser PDF-bilagor.
 - Variablerna läggs under fliken **Variables**, inte Secrets. Flödet läser `vars.*` och
   ignorerar secrets med samma namn. Det är det vanligaste misstaget.
 - `MEJL_UTKASTMAPP` sätts inte. Utkasten ska ligga i brevlådans riktiga utkastmapp: i en egen

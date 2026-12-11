@@ -33,7 +33,10 @@ export async function composeAlarm({ till, fran, lage, brevlada, lank, now = new
 
 export async function alarm({ env = process.env, log = console.log, amne, rader } = {}) {
   const till = env.MEJL_IMAP_USER;
-  const lank = `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`;
+  // On your own server there is no run page: the log there, or MEJL_LARM_LANK if set.
+  const lank = env.GITHUB_RUN_ID
+    ? `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`
+    : env.MEJL_LARM_LANK || "loggen på servern där agenten körs";
   const raw = await composeAlarm({ till, fran: env.MEJL_FRAN || till, lage: env.LAGE || "kor", brevlada: env.BREVLADA, lank, amne, rader });
   const client = connect(env);
   await client.connect();

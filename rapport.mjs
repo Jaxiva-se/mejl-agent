@@ -14,20 +14,21 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { getState, open, saveUsage, setState } from "./lib/db.js";
 import { connect } from "./lib/imap.js";
-import { anthropic, takeUsage } from "./lib/claude.js";
+import { takeUsage } from "./lib/claude.js";
+import { makeAi, models } from "./lib/ai.js";
 import { collect, composeReport, isoWeek, reportText, summarize } from "./lib/rapport.js";
 
 const RULES = path.join(path.dirname(fileURLToPath(import.meta.url)), "regler.md");
 
 export async function report({ env = process.env, ai, now = new Date(), log = console.log } = {}) {
-  const model = env.CLAUDE_MODEL || "claude-sonnet-5-5";
+  const model = models(env).main;
   const db = await open(env);
   try {
     const stats = await collect(db, { now });
     let summary;
     if (stats.lardomar.length) {
       const regler = await readFile(env.MEJL_REGLER || RULES, "utf8").catch(() => "");
-      summary = await summarize({ client: ai ?? anthropic(env), model, lardomar: stats.lardomar, regler });
+      summary = await summarize({ client: ai ?? makeAi(env), model, lardomar: stats.lardomar, regler });
     }
     const vecka = isoWeek(now);
     // Rules added from replies since the last report: each is listed once.

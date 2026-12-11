@@ -30,7 +30,8 @@ import { getState, open, saveUsage, setState, similarAnswered, threadMails } fro
 import { knowledge } from "./lib/kunskap.js";
 import { grad, likhet } from "./lib/larande.js";
 import { ftsQuery } from "./lib/text.js";
-import { anthropic, writeDraft } from "./lib/utkast.js";
+import { writeDraft } from "./lib/utkast.js";
+import { makeAi, models } from "./lib/ai.js";
 import { takeUsage } from "./lib/claude.js";
 import { cost } from "./lib/priser.js";
 import { makeSearch } from "./lib/vektor.js";
@@ -53,14 +54,13 @@ export async function sample(db, { antal = 100 } = {}) {
 }
 
 export async function bench({ env = process.env, ai, antal = 100, now = new Date(), log = console.log } = {}) {
-  const model = env.CLAUDE_MODEL || "claude-sonnet-5-5";
+  const { main: model, judge: judgeModel } = models(env);
   const db = await open(env);
   const korning = now.toISOString();
-  const judgeModel = env.MEJL_BEDOM_MODELL || model;
   const stats = { korning, antal: 0, fel: 0, grader: {}, summa: 0, missat: 0, bedomningar: {} };
   try {
     const kunskap = await knowledge(env);
-    const client = ai ?? anthropic(env);
+    const client = ai ?? makeAi(env);
     const search = await makeSearch(db, env, { log, similarAnswered, ftsQuery });
     for (const q of await sample(db, { antal })) {
       // Questions taken from quotes have no date of their own: the answer's date stands in.
@@ -74,7 +74,7 @@ export async function bench({ env = process.env, ai, antal = 100, now = new Date
         const g = grad({ atgard: svar.atgard, likhet: l });
         // What the draft says, judged against what was sent. A skipped mail that got an answer is "missat".
         let b = { bedomning: "missat", skal: "" };
-        if (svar.atgard === "utkast" && judgeModel !== "av") {
+        if (svar.atgard === "utkast" && judgeModel) {
           b = await judge({ client, model: judgeModel, fraga: q.text, utkast: svar.svar, skickat: q.svar }).catch(() => ({ bedomning: "", skal: "" }));
         }
         await db.query(
@@ -90,7 +90,7 @@ export async function bench({ env = process.env, ai, antal = 100, now = new Date
         log(`En fråga gick inte att prova: ${e.message}`);
       }
     }
-    stats.monster = judgeModel === "av" ? [] : await runPatterns({ db, client, model: judgeModel, korning, log });
+    stats.monster = !judgeModel ? [] : await runPatterns({ db, client, model: judgeModel, korning, log });
     const usage = takeUsage();
     await saveUsage(db, korning.slice(0, 10), usage);
     stats.kostnad = cost(usage).dollar;
@@ -129,9 +129,9 @@ export async function patternsOnly({ env = process.env, ai, log = console.log } 
       log("Provbänken har inte körts än.");
       return [];
     }
-    const vald = env.MEJL_BEDOM_MODELL && env.MEJL_BEDOM_MODELL !== "av" ? env.MEJL_BEDOM_MODELL : "";
-    const model = vald || env.CLAUDE_MODEL || "claude-sonnet-5-5";
-    const monster = await runPatterns({ db, client: ai ?? anthropic(env), model, korning: senaste.korning, log });
+    const { main, judge: vald } = models(env);
+    const model = vald || main;
+    const monster = await runPatterns({ db, client: ai ?? makeAi(env), model, korning: senaste.korning, log });
     const usage = takeUsage();
     await saveUsage(db, new Date().toISOString().slice(0, 10), usage);
     await setState(db, "provbank:senaste", JSON.stringify({ ...senaste, monster }));

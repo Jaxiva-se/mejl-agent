@@ -688,12 +688,12 @@ test("kontrollen: bockar för det som fungerar, kryss för det som saknas, aldri
   const log = [];
   const { failed } = await check({ env: { ...env, MEJL_SORTERA_MODELL: "claude-haiku-5-5", MEJL_SIGNATUR_FIL: "/finns/inte" }, ai, log: (l) => log.push(l) });
   const text = log.join("\n");
-  assert.match(text, /^✗ Secrets saknas: ANTHROPIC_API_KEY, MEJL_D1_DATABASE_ID, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN$/m);
+  assert.match(text, /^✗ Secrets saknas: ANTHROPIC_API_KEY$/m);
   assert.match(text, /^✓ Inloggningen i brevlådan fungerar$/m);
   assert.match(text, /^✓ Skickat: INBOX\.Sent$/m);
   assert.match(text, /^✓ Utkasten läggs i: INBOX\.Drafts\./m);
-  assert.match(text, /^✓ Databasen svarar \(lokal\), arkivet har 0 mejl$/m);
-  assert.match(text, /^! Ingen D1-databas/m);
+  assert.match(text, /^✓ Databasen svarar \(fil\), arkivet har 0 mejl$/m);
+  assert.match(text, /^! Databasen är filen /m);
   assert.match(text, /^✓ Claude: nyckeln fungerar och modellen claude-sonnet-5-5 finns$/m);
   assert.match(text, /^✗ Claude, modellen claude-haiku-5-5: not found$/m);
   assert.match(text, /^! Ingen signatur/m);

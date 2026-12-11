@@ -8,7 +8,15 @@ som faktiskt skickades. Varje måndag lägger den en veckorapport i inkorgen med
 regler, och svaret på rapporten blir regler automatiskt.
 
 Byggd för en IMAP-brevlåda hos Oderland (cPanel), med arkivet i Cloudflare D1 inom EU och
-körningarna i GitHub Actions. Utkasten skrivs av Claude (Anthropic).
+körningarna i GitHub Actions. Utkasten skrivs av Claude (Anthropic). Allt det går att byta:
+
+| Del | Val |
+|---|---|
+| AI-tjänst (`MEJL_AI`) | `claude` (standard), `openai` eller `mistral` (franskt, servrar i EU) |
+| Databas (`MEJL_DATABAS`) | Cloudflare D1 (standard), MySQL, MariaDB, Postgres, eller en fil på egen server |
+| Var den körs | GitHub Actions, eller en egen server med cron (`docs/egen-server.md`) |
+
+Se [Välja AI-tjänst och databas](#välja-ai-tjänst-och-databas).
 
 **Snabbast:** öppna repot i Claude Code eller Codex och skriv "sätt upp mejlagenten". Skillen i
 `.claude/skills/mejl-agent/SKILL.md` leder dig genom stegen nedan.
@@ -56,9 +64,9 @@ kundens citerade mejl. Finns ingen fil blir det ingen signatur.
 
 ## Var mejlen finns
 
-Mejlen innehåller personuppgifter och ligger i en Cloudflare D1-databas inom EU, aldrig i repot.
-Loggarna i GitHub visar bara antal och kategorier. Mejlens text, och bifogade bilder och PDF:er,
-skickas till Anthropic när ett utkast skrivs, med personnummer, telefonnummer, kort- och
+Mejlen innehåller personuppgifter och ligger i databasen (standard en Cloudflare D1-databas
+inom EU), aldrig i repot. Loggarna visar bara antal och kategorier. Mejlens text, och bifogade
+bilder och PDF:er, skickas till den valda AI-tjänsten (standard Anthropic) när ett utkast skrivs, med personnummer, telefonnummer, kort- och
 kontonummer och e-postadresser maskerade (`lib/maska.js`). I bilder maskeras ingenting.
 Veckorapporten skickar bara lärdomarna, som är allmänt formulerade.
 
@@ -122,14 +130,14 @@ med utkast och lärdomar från samma tid.
 
 | Läge | Vad det gör |
 |---|---|
-| `kontroll` | Kontrollerar secrets, brevlådan, mapparna, databasen, Claude, signaturen och kunskapen |
+| `kontroll` | Kontrollerar secrets, brevlådan, mapparna, databasen, AI-tjänsten, signaturen och kunskapen |
 | `mappar` | Visar mappar, antal mejl och vilka som läses. Läser inga mejl |
-| `prov` | Import till en tillfällig fil och utkast till de senaste mejlen. Ingen Cloudflare |
-| `importera` | Läser in historiken till D1. Kan köras om, fortsätter där den slutade |
+| `prov` | Import till en tillfällig fil och utkast till de senaste mejlen. Den riktiga databasen rörs inte |
+| `importera` | Läser in historiken till databasen. Kan köras om, fortsätter där den slutade |
 | `kor` | En vanlig körning |
 | `rapport` | Lägger veckorapporten i inkorgen nu |
 | `testutkast` | Lägger ett testutkast i varje utkastmapp, så syns vilken e-postprogrammen använder |
-| `provbank` | Låter agenten svara på gamla frågor ur arkivet (fältet antal, standard 100). Claude bedömer varje utkast mot svaret som skickades: samma, delvis eller annat i sak. Kör före och efter en ändring i regler eller kunskap. Till sist slår Claude ihop skälen för delvis och annat till några mönster med vad som skulle hjälpa (kunskap, regel, koppling till ett annat system); mönstren visas i körningen och i nästa veckorapport. Kostar två anrop per fråga och ett för mönstren; körningen visar vad den kostade |
+| `provbank` | Låter agenten svara på gamla frågor ur arkivet (fältet antal, standard 100). Modellen bedömer varje utkast mot svaret som skickades: samma, delvis eller annat i sak. Kör före och efter en ändring i regler eller kunskap. Till sist slår modellen ihop skälen för delvis och annat till några mönster med vad som skulle hjälpa (kunskap, regel, koppling till ett annat system); mönstren visas i körningen och i nästa veckorapport. Kostar två anrop per fråga och ett för mönstren; körningen visar vad den kostade |
 | `monster` | Sammanfattar skälen från senaste provbänken igen, utan nya utkast. Ett anrop |
 
 ## Inställningar (variabler, alla valfria)
@@ -144,11 +152,13 @@ med utkast och lärdomar från samma tid.
 | `MEJL_EGNA` | (inga) | Fler egna adresser, kommaseparerade. Mejl från dem får inget utkast, utom kontaktformulär med Reply-To |
 | `MEJL_MAX` | `30` | Högst så många mejl per körning |
 | `MEJL_RAPPORT_SVAR` | (brevlådan) | Om svar på veckorapporten också ska gå till någon annan |
-| `CLAUDE_MODEL` | `claude-sonnet-5-5` | Modellen som skriver |
-| `MEJL_SORTERA_MODELL` | `claude-haiku-5-5` | Modellen som sorterar bort det som inte väntar på svar. `av` stänger av steget |
+| `MEJL_AI` | `claude` | AI-tjänsten: `claude`, `openai` eller `mistral` (se nedan) |
+| `MEJL_MODELL` | `claude-sonnet-5-5` | Modellen som skriver. För Mistral `mistral-large-latest`, för OpenAI måste den väljas. `CLAUDE_MODEL` fungerar också |
+| `MEJL_SORTERA_MODELL` | `claude-haiku-5-5` | Modellen som sorterar bort det som inte väntar på svar. För Mistral `mistral-small-latest`, för OpenAI samma som `MEJL_MODELL`. `av` stänger av steget |
+| `MEJL_DATABAS` | `d1` | Databasen: `d1`, `mysql`, `mariadb`, `postgres` eller `fil` (se nedan) |
 | `MEJL_SPARA_DAGAR` | `730` | Hur länge mejlen sparas i arkivet |
-| `MEJL_VEKTOR` | (av) | `på` slår på sökning på innebörd (se nedan) |
-| `MEJL_BEDOM_MODELL` | `CLAUDE_MODEL` | Modellen som bedömer utkasten i provbänken. `av` stänger av bedömningen |
+| `MEJL_VEKTOR` | (av) | `på` (Cloudflare), `openai` eller `mistral` slår på sökning på innebörd (se nedan) |
+| `MEJL_BEDOM_MODELL` | `MEJL_MODELL` | Modellen som bedömer utkasten i provbänken. `av` stänger av bedömningen |
 | `MEJL_PAMINNELSE_DAG` | `3` | Veckodagen (1 måndag) då veckorapporten läggs i inkorgen igen om ingen svarat på förslagen. `av` stänger av påminnelsen |
 | `MEJL_UTLOSARE` | (av) | `true` när utlösaren startar körningarna. GitHubs schema kör då bara veckorapporten |
 
@@ -171,6 +181,49 @@ med utkast och lärdomar från samma tid.
   hinner varje körning ändå med det som kommit in. Utlösaren (nedan) kör på minuten.
 - **Använd en databas per brevlåda.** Bokmärkena i databasen hör till en brevlåda.
 
+## Välja AI-tjänst och databas
+
+**AI-tjänsten.** Sätt variabeln `MEJL_AI` och lägg nyckeln som secret:
+
+| `MEJL_AI` | Secret | Modeller |
+|---|---|---|
+| `claude` (standard) | `ANTHROPIC_API_KEY` | Sonnet skriver, Haiku sorterar |
+| `openai` | `OPENAI_API_KEY` | Välj med `MEJL_MODELL` (och gärna en billigare i `MEJL_SORTERA_MODELL`) |
+| `mistral` | `MISTRAL_API_KEY` | `mistral-large-latest` skriver, `mistral-small-latest` sorterar |
+
+- Mejlen skickas till den tjänst du väljer. Mistral är ett franskt företag med servrar i EU.
+- Bara Claude har reserv när modellen avböjer ett mejl. Med de andra blir det ett fel för just
+  det mejlet, och nästa körning försöker igen.
+- Mistral kan inte läsa bifogade PDF:er på det här sättet. Agenten får veta att bilagan finns och
+  skriver `[[FRÅGA: ...]]` om svaret beror på den. Bilder fungerar.
+- Kostnaden i veckorapporten räknas bara för Claude. Övriga visas som tokens "utan pris".
+- Byt inte tjänst utan att jämföra: kör `provbank` före och efter.
+- `MEJL_AI_URL` byter adressen till tjänsten, till exempel för Azure OpenAI eller en egen proxy
+  med samma gränssnitt.
+
+**Databasen.** Allt agenten sparar (arkiv, utkast, lärdomar, förbrukning) får plats i vilken som
+helst av de här. Tabellerna skapas av agenten själv vid första körningen.
+
+| `MEJL_DATABAS` | Inställning | Passar när |
+|---|---|---|
+| `d1` (standard när `MEJL_D1_DATABASE_ID` finns) | `MEJL_D1_DATABASE_ID`, `CLOUDFLARE_ACCOUNT_ID`, `MEJL_CLOUDFLARE_API_TOKEN` | Ni redan har Cloudflare. Gratis för en vanlig brevlåda |
+| `mysql` eller `mariadb` | secret `MEJL_DATABAS_URL` = `mysql://användare:lösenord@server:3306/databas` | Ni har ett webbhotell med MySQL eller MariaDB, till exempel Oderland eller Inleed |
+| `postgres` | secret `MEJL_DATABAS_URL` = `postgres://användare:lösenord@server:5432/databas` | Ni har Postgres, till exempel hos en molnleverantör inom EU |
+| `fil` (standard annars) | `MEJL_DB` (`.mejl.sqlite`) | Bara på egen server. På GitHub försvinner filen efter varje körning |
+
+- Anslutningen till MySQL och Postgres krypteras alltid, utom till `localhost`. Har servern
+  inget certifikat: `MEJL_DATABAS_TLS` = `av` (bara inom ett eget nätverk).
+- Databasen måste gå att nå utifrån när agenten körs på GitHub. Många webbhotell släpper bara in
+  vissa adresser: tillåt fjärråtkomst för användaren (i cPanel: Remote MySQL, `%`), eller kör
+  agenten på en egen server i stället.
+- Använd en egen databasanvändare med rätt bara till agentens databas.
+- Utlösaren och adminsidan (nedan) finns bara med D1. Med en annan databas sköter cron på en
+  egen server tiderna i stället.
+- Sökningen på innebörd fungerar med alla databaser: `MEJL_VEKTOR` = `openai` eller `mistral`
+  använder samma nyckel som AI-tjänsten och ingen Cloudflare.
+- Att byta databas flyttar inte arkivet. Kör `importera` igen mot den nya databasen; lärdomarna
+  börjar då om.
+
 ## Kurser från CogWork (dans.se)
 
 Har verksamheten sina kurser i CogWork (dans.se, idrott.se eller minaaktiviteter.se): sätt
@@ -183,13 +236,19 @@ många platser som finns kvar. Bara den publika listan: inga deltagare eller bok
 
 ## Sökning på innebörd
 
-Agenten letar tidigare svar med ordsökning. Med `MEJL_VEKTOR` = `på` hittar den också frågor som
-betyder samma sak med andra ord ("få pengarna tillbaka" och "återbetalning"). Varje kundfråga får
-en vektor från en flerspråkig modell i Cloudflare Workers AI (`bge-m3`), och vektorerna sparas i
-samma D1-databas. Arkivet indexeras 400 frågor per körning tills allt är klart.
+Agenten letar tidigare svar med ordsökning. Med `MEJL_VEKTOR` påslagen hittar den också frågor
+som betyder samma sak med andra ord ("få pengarna tillbaka" och "återbetalning"). Varje
+kundfråga får en vektor, som sparas i agentens databas. Arkivet indexeras 400 frågor per körning
+tills allt är klart.
 
-- Cloudflare-nyckeln behöver också **Workers AI: Read**. Kör läget `kontroll` efteråt.
-- Workers AI har en gratiskvot per dygn; att indexera några tusen frågor ryms i den.
+| `MEJL_VEKTOR` | Modell | Behöver |
+|---|---|---|
+| `på` eller `cloudflare` | Cloudflare Workers AI, `bge-m3` | Cloudflare-nyckeln med **Workers AI: Read**. Gratiskvot per dygn räcker för några tusen frågor |
+| `openai` | `text-embedding-3-small` | `OPENAI_API_KEY` |
+| `mistral` | `mistral-embed` | `MISTRAL_API_KEY` |
+
+- Byts modellen tas de gamla vektorerna bort och arkivet indexeras om.
+- Kör läget `kontroll` efteråt.
 - Kör `provbank` före och efter för att se om svaren blev bättre.
 
 ## Flera brevlådor
@@ -258,5 +317,8 @@ npm ci
 npm test
 ```
 
-Utan `MEJL_D1_DATABASE_ID` används en lokal fil, `.mejl.sqlite`. Testerna kör hela flödet mot
-en IMAP-server i minnet och en påhittad modell.
+Utan `MEJL_D1_DATABASE_ID` och `MEJL_DATABAS` används en lokal fil, `.mejl.sqlite`. Testerna kör
+hela flödet mot en IMAP-server i minnet och en påhittad modell. Databastesterna körs också mot
+MySQL och Postgres när `MEJL_TEST_MYSQL_URL` och `MEJL_TEST_POSTGRES_URL` är satta.
+
+Att köra agenten på en egen server i stället för GitHub: `docs/egen-server.md`.

@@ -12,10 +12,15 @@
 # Flera brevlådor: en mapp per brevlåda under brevlador/, med brevlada.json och egna secrets
 # (<PREFIX>_IMAP_HOST och så vidare). Utan mappen är repot självt en brevlåda med prefixet MEJL.
 #
-# Secrets: MEJL_IMAP_HOST, MEJL_IMAP_USER, MEJL_IMAP_PASSWORD, MEJL_D1_DATABASE_ID,
-# ANTHROPIC_API_KEY, CLOUDFLARE_ACCOUNT_ID, och MEJL_CLOUDFLARE_API_TOKEN (egen nyckel med bara
-# D1: Edit). Saknas den används CLOUDFLARE_API_TOKEN, som då också behöver D1: Edit.
-# Valfria variabler: MEJL_RAPPORT_SVAR, MEJL_UTESLUT, MEJL_UTKASTMAPP, MEJL_SKICKATMAPP, MEJL_FRAN, MEJL_EGNA, MEJL_MAX, CLAUDE_MODEL.
+# Secrets: MEJL_IMAP_HOST, MEJL_IMAP_USER, MEJL_IMAP_PASSWORD, nyckeln till AI-tjänsten
+# (ANTHROPIC_API_KEY, OPENAI_API_KEY eller MISTRAL_API_KEY) och databasen:
+# - Cloudflare D1 (standard): MEJL_D1_DATABASE_ID, CLOUDFLARE_ACCOUNT_ID och
+#   MEJL_CLOUDFLARE_API_TOKEN (egen nyckel med bara D1: Edit). Saknas den används
+#   CLOUDFLARE_API_TOKEN, som då också behöver D1: Edit.
+# - MySQL, MariaDB eller Postgres: variabeln MEJL_DATABAS och secret MEJL_DATABAS_URL.
+# AI-tjänsten väljs med variabeln MEJL_AI (claude, openai, mistral) och modellen med MEJL_MODELL.
+# Valfria variabler: MEJL_RAPPORT_SVAR, MEJL_UTESLUT, MEJL_UTKASTMAPP, MEJL_SKICKATMAPP, MEJL_FRAN, MEJL_EGNA, MEJL_MAX.
+# Utan GitHub: se docs/egen-server.md.
 name: Mejlagenten
 on:
   schedule:
@@ -30,7 +35,7 @@ on:
   workflow_dispatch:
     inputs:
       lage:
-        description: "kor: nya mejl får utkast. importera: läs in historiken till arkivet. prov: importera till en tillfällig databas på GitHub, utan Cloudflare, och skriv utkast till de senaste mejlen i inkorgen. mappar: visa brevlådans mappar och vilka som läses, utan att läsa några mejl. rapport: lägg veckorapporten i inkorgen nu. testutkast: lägg ett testutkast i varje utkastmapp. kontroll: kontrollera att allt är på plats. provbank: låt agenten svara på gamla frågor och bedöm utkasten mot det som skickades (kostar två anrop per fråga). monster: sammanfatta skälen från senaste provbänken igen, utan nya utkast (ett anrop)."
+        description: "kor: nya mejl får utkast. importera: läs in historiken till arkivet. prov: importera till en tillfällig databas på GitHub, utan den riktiga databasen, och skriv utkast till de senaste mejlen i inkorgen. mappar: visa brevlådans mappar och vilka som läses, utan att läsa några mejl. rapport: lägg veckorapporten i inkorgen nu. testutkast: lägg ett testutkast i varje utkastmapp. kontroll: kontrollera att allt är på plats. provbank: låt agenten svara på gamla frågor och bedöm utkasten mot det som skickades (kostar två anrop per fråga). monster: sammanfatta skälen från senaste provbänken igen, utan nya utkast (ett anrop)."
         type: choice
         options: [kontroll, kor, importera, prov, mappar, rapport, testutkast, provbank, monster]
         default: kor
@@ -108,11 +113,20 @@ jobs:
       MEJL_IMAP_USER: ${{ secrets[format('{0}_IMAP_USER', matrix.b.prefix)] }}
       MEJL_IMAP_PASSWORD: ${{ secrets[format('{0}_IMAP_PASSWORD', matrix.b.prefix)] }}
       MEJL_D1_DATABASE_ID: ${{ secrets[format('{0}_D1_DATABASE_ID', matrix.b.prefix)] }}
+      # Or your own database: MEJL_DATABAS = mysql, mariadb or postgres, and the address as a secret.
+      MEJL_DATABAS: ${{ vars.MEJL_DATABAS }}
+      MEJL_DATABAS_URL: ${{ secrets[format('{0}_DATABAS_URL', matrix.b.prefix)] || secrets.MEJL_DATABAS_URL }}
+      MEJL_DATABAS_TLS: ${{ vars.MEJL_DATABAS_TLS }}
       # Own token with only D1: Edit, if set. Otherwise the publishing token, which then needs D1: Edit too.
       CLOUDFLARE_API_TOKEN: ${{ secrets[format('{0}_CLOUDFLARE_API_TOKEN', matrix.b.prefix)] || secrets.MEJL_CLOUDFLARE_API_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      # The AI service: claude (standard), openai or mistral. Empty models take the service's own.
+      MEJL_AI: ${{ vars.MEJL_AI }}
+      MEJL_AI_URL: ${{ vars.MEJL_AI_URL }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-      CLAUDE_MODEL: ${{ vars.CLAUDE_MODEL || 'claude-sonnet-5-5' }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
+      MEJL_MODELL: ${{ vars.MEJL_MODELL || vars.CLAUDE_MODEL }}
       MEJL_SORTERA_MODELL: ${{ vars.MEJL_SORTERA_MODELL }}
       # The mailbox's own files.
       MEJL_KUNSKAP: ${{ matrix.b.dir }}/kunskap
@@ -143,9 +157,10 @@ jobs:
       - run: npm ci --omit=dev
       - name: Kontrollera att databasen är inställd
         if: inputs.lage != 'prov' && inputs.lage != 'mappar' && inputs.lage != 'testutkast' && inputs.lage != 'kontroll'
-        # Without it the archive would land in a file on the runner and vanish with it.
+        # A file would land on the runner and vanish with it: D1, MySQL, MariaDB or Postgres.
         run: |
-          if [ -z "$MEJL_D1_DATABASE_ID" ]; then echo "MEJL_D1_DATABASE_ID saknas, se README.md"; exit 1; fi
+          node -e 'import("./lib/db.js").then(({ databaseKind }) => { const k = databaseKind(process.env); if (k === "fil") { console.log("Ingen databas är vald: sätt MEJL_D1_DATABASE_ID, eller MEJL_DATABAS och MEJL_DATABAS_URL. Se README.md"); process.exit(1); } console.log("Databasen: " + k); })'
+
       - name: Importera historiken
         if: github.event_name == 'workflow_dispatch' && inputs.lage == 'importera'
         env:
@@ -165,11 +180,12 @@ jobs:
         run: node importera.mjs --bara-mappar
       - name: Prov utan databas
         # The archive goes to a file on the runner and vanishes with it: nothing is read from or
-        # written to Cloudflare. Then the latest mails in the inbox (MEJL_MAX) get real drafts.
+        # written to the real database. Then the latest mails in the inbox (MEJL_MAX) get real drafts.
         if: github.event_name == 'workflow_dispatch' && inputs.lage == 'prov'
         env:
           SEDAN: ${{ inputs.sedan }}
           MEJL_D1_DATABASE_ID: ""
+          MEJL_DATABAS: fil
           MEJL_DB: ${{ runner.temp }}/prov.sqlite
           MEJL_PROV_SENASTE: 10
         run: |
