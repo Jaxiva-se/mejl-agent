@@ -13,7 +13,7 @@ körningarna i GitHub Actions. Utkasten skrivs av Claude (Anthropic). Allt det g
 | Del | Val |
 |---|---|
 | AI-tjänst (`MEJL_AI`) | `claude` (standard), `openai` eller `mistral` (franskt, servrar i EU) |
-| Databas (`MEJL_DATABAS`) | Cloudflare D1 (standard), MySQL, MariaDB, Postgres, eller en fil på egen server |
+| Databas (`MEJL_DATABAS`) | Cloudflare D1 (standard), MySQL, MariaDB, Postgres, Microsoft SQL Server, eller en fil på egen server |
 | Var den körs | GitHub Actions, eller en egen server med cron (`docs/egen-server.md`) |
 
 Se [Välja AI-tjänst och databas](#välja-ai-tjänst-och-databas).
@@ -161,7 +161,7 @@ med utkast och lärdomar från samma tid.
 | `MEJL_AI` | `claude` | AI-tjänsten: `claude`, `openai` eller `mistral` (se nedan) |
 | `MEJL_MODELL` | `claude-sonnet-5-5` | Modellen som skriver. För Mistral `mistral-large-latest`, för OpenAI måste den väljas. `CLAUDE_MODEL` fungerar också |
 | `MEJL_SORTERA_MODELL` | `claude-haiku-5-5` | Modellen som sorterar bort det som inte väntar på svar. För Mistral `mistral-small-latest`, för OpenAI samma som `MEJL_MODELL`. `av` stänger av steget |
-| `MEJL_DATABAS` | `d1` | Databasen: `d1`, `mysql`, `mariadb`, `postgres` eller `fil` (se nedan) |
+| `MEJL_DATABAS` | `d1` | Databasen: `d1`, `mysql`, `mariadb`, `postgres`, `sqlserver` eller `fil` (se nedan) |
 | `MEJL_SPARA_DAGAR` | `730` | Hur länge mejlen sparas i arkivet |
 | `MEJL_VEKTOR` | (av) | `på` (Cloudflare), `openai` eller `mistral` slår på sökning på innebörd (se nedan) |
 | `MEJL_BEDOM_MODELL` | `MEJL_MODELL` | Modellen som bedömer utkasten i provbänken. `av` stänger av bedömningen |
@@ -215,10 +215,16 @@ helst av de här. Tabellerna skapas av agenten själv vid första körningen.
 | `d1` (standard när `MEJL_D1_DATABASE_ID` finns) | `MEJL_D1_DATABASE_ID`, `CLOUDFLARE_ACCOUNT_ID`, `MEJL_CLOUDFLARE_API_TOKEN` | Ni redan har Cloudflare. Gratis för en vanlig brevlåda |
 | `mysql` eller `mariadb` | secret `MEJL_DATABAS_URL` = `mysql://användare:lösenord@server:3306/databas` | Ni har ett webbhotell med MySQL eller MariaDB, till exempel Oderland eller Inleed |
 | `postgres` | secret `MEJL_DATABAS_URL` = `postgres://användare:lösenord@server:5432/databas` | Ni har Postgres, till exempel hos en molnleverantör inom EU |
+| `sqlserver` | secret `MEJL_DATABAS_URL` = `sqlserver://användare:lösenord@server:1433/databas` | Ni har Microsoft SQL Server eller Azure SQL (välj en region inom EU) |
 | `fil` (standard annars) | `MEJL_DB` (`.mejl.sqlite`) | Bara på egen server. På GitHub försvinner filen efter varje körning |
 
-- Anslutningen till MySQL och Postgres krypteras alltid, utom till `localhost`. Har servern
-  inget certifikat: `MEJL_DATABAS_TLS` = `av` (bara inom ett eget nätverk).
+- Anslutningen till MySQL, Postgres och SQL Server krypteras alltid, och certifikatet
+  kontrolleras utom mot `localhost`. Har servern inget giltigt certifikat: `MEJL_DATABAS_TLS` =
+  `av` (bara inom ett eget nätverk).
+- SQL Server söker i arkivet med `LIKE` och rangordnar efter hur många ord som träffar, eftersom
+  fulltextsökning inte finns på alla servrar. Det räcker för några tiotusen mejl men hittar
+  något sämre än de andra databasernas sökning. Databasen bör ha sortering
+  `Finnish_Swedish_100_CI_AS` så att å, ä och ö jämförs rätt.
 - Databasen måste gå att nå utifrån när agenten körs på GitHub. Många webbhotell släpper bara in
   vissa adresser: tillåt fjärråtkomst för användaren (i cPanel: Remote MySQL, `%`), eller kör
   agenten på en egen server i stället.
@@ -325,6 +331,7 @@ npm test
 
 Utan `MEJL_D1_DATABASE_ID` och `MEJL_DATABAS` används en lokal fil, `.mejl.sqlite`. Testerna kör
 hela flödet mot en IMAP-server i minnet och en påhittad modell. Databastesterna körs också mot
-MySQL och Postgres när `MEJL_TEST_MYSQL_URL` och `MEJL_TEST_POSTGRES_URL` är satta.
+MySQL, Postgres och SQL Server när `MEJL_TEST_MYSQL_URL`, `MEJL_TEST_POSTGRES_URL` och
+`MEJL_TEST_SQLSERVER_URL` är satta.
 
 Att köra agenten på en egen server i stället för GitHub: `docs/egen-server.md`.

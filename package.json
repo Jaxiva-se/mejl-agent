@@ -13,6 +13,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^1.13.0",
     "imapflow": "^2.12.2",
+    "mssql": "^12.8.4",
     "mysql2": "^3.26.6",
     "nodemailer": "^10.6.1",
     "pg": "^8.23.1",

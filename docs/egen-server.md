@@ -7,7 +7,7 @@ webbhotell med SSH och cron. Då behövs varken GitHub eller Cloudflare.
 ## Det som behövs
 
 - Node 22 eller senare (`node --version`).
-- En databas: MySQL, MariaDB eller Postgres, eller bara en fil på servern (`MEJL_DATABAS=fil`).
+- En databas: MySQL, MariaDB, Postgres eller SQL Server, eller bara en fil på servern (`MEJL_DATABAS=fil`).
 - En nyckel till AI-tjänsten: Claude, OpenAI eller Mistral.
 - Att servern når brevlådans IMAP-server (port 993) och AI-tjänsten.
 
@@ -74,7 +74,7 @@ Tabellerna uppdateras av sig själva vid nästa körning.
 ## Säkerhetskopior
 
 - Med `MEJL_DATABAS=fil`: kopiera `.mejl.sqlite` regelbundet, när ingen körning pågår.
-- Med MySQL, MariaDB eller Postgres: webbhotellets eller leverantörens säkerhetskopior räcker.
+- Med MySQL, MariaDB, Postgres eller SQL Server: webbhotellets eller leverantörens säkerhetskopior räcker.
 - `.env` innehåller lösenord: ta inte med den i säkerhetskopior som andra kan läsa.
 
 ## Det som bara finns på GitHub

@@ -26,6 +26,7 @@ const DATABASES = {
   ],
   mysql: [["MEJL_DATABAS_URL", "mysql://användare:lösenord@server:3306/databas", true]],
   postgres: [["MEJL_DATABAS_URL", "postgres://användare:lösenord@server:5432/databas", true]],
+  sqlserver: [["MEJL_DATABAS_URL", "sqlserver://användare:lösenord@server:1433/databas", true]],
   fil: [],
 };
 const MAILBOX = [
@@ -82,7 +83,7 @@ async function main() {
   const toEnv = process.argv.includes("--env");
   if (!toEnv) gh(["auth", "status"]);
   const ai = await choose("AI-tjänst", ["claude", "openai", "mistral"], "claude");
-  const db = await choose("Databas", toEnv ? ["d1", "mysql", "mariadb", "postgres", "fil"] : ["d1", "mysql", "mariadb", "postgres"], "d1");
+  const db = await choose("Databas", toEnv ? ["d1", "mysql", "mariadb", "postgres", "sqlserver", "fil"] : ["d1", "mysql", "mariadb", "postgres", "sqlserver"], "d1");
   const variables = { MEJL_AI: ai === "claude" ? "" : ai, MEJL_DATABAS: db === "d1" ? "" : db };
   if (ai !== "claude") variables.MEJL_MODELL = await ask(`MEJL_MODELL (vilken ${ai}-modell som skriver utkasten${ai === "mistral" ? ", tomt är mistral-large-latest" : ""})`, false);
   const envValues = {};

@@ -17,7 +17,7 @@
 # - Cloudflare D1 (standard): MEJL_D1_DATABASE_ID, CLOUDFLARE_ACCOUNT_ID och
 #   MEJL_CLOUDFLARE_API_TOKEN (egen nyckel med bara D1: Edit). Saknas den används
 #   CLOUDFLARE_API_TOKEN, som då också behöver D1: Edit.
-# - MySQL, MariaDB eller Postgres: variabeln MEJL_DATABAS och secret MEJL_DATABAS_URL.
+# - MySQL, MariaDB, Postgres eller SQL Server: variabeln MEJL_DATABAS och secret MEJL_DATABAS_URL.
 # AI-tjänsten väljs med variabeln MEJL_AI (claude, openai, mistral) och modellen med MEJL_MODELL.
 # Valfria variabler: MEJL_RAPPORT_SVAR, MEJL_UTESLUT, MEJL_UTKASTMAPP, MEJL_SKICKATMAPP, MEJL_FRAN, MEJL_EGNA, MEJL_MAX.
 # Utan GitHub: se docs/egen-server.md.
@@ -113,7 +113,7 @@ jobs:
       MEJL_IMAP_USER: ${{ secrets[format('{0}_IMAP_USER', matrix.b.prefix)] }}
       MEJL_IMAP_PASSWORD: ${{ secrets[format('{0}_IMAP_PASSWORD', matrix.b.prefix)] }}
       MEJL_D1_DATABASE_ID: ${{ secrets[format('{0}_D1_DATABASE_ID', matrix.b.prefix)] }}
-      # Or your own database: MEJL_DATABAS = mysql, mariadb or postgres, and the address as a secret.
+      # Or your own database: MEJL_DATABAS = mysql, mariadb, postgres or sqlserver, and the address as a secret.
       MEJL_DATABAS: ${{ vars.MEJL_DATABAS }}
       MEJL_DATABAS_URL: ${{ secrets[format('{0}_DATABAS_URL', matrix.b.prefix)] || secrets.MEJL_DATABAS_URL }}
       MEJL_DATABAS_TLS: ${{ vars.MEJL_DATABAS_TLS }}
@@ -157,7 +157,7 @@ jobs:
       - run: npm ci --omit=dev
       - name: Kontrollera att databasen är inställd
         if: inputs.lage != 'prov' && inputs.lage != 'mappar' && inputs.lage != 'testutkast' && inputs.lage != 'kontroll'
-        # A file would land on the runner and vanish with it: D1, MySQL, MariaDB or Postgres.
+        # A file would land on the runner and vanish with it: D1, MySQL, MariaDB, Postgres or SQL Server.
         run: |
           node -e 'import("./lib/db.js").then(({ databaseKind }) => { const k = databaseKind(process.env); if (k === "fil") { console.log("Ingen databas är vald: sätt MEJL_D1_DATABASE_ID, eller MEJL_DATABAS och MEJL_DATABAS_URL. Se README.md"); process.exit(1); } console.log("Databasen: " + k); })'
 

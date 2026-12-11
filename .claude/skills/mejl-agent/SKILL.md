@@ -33,7 +33,7 @@ Fråga efter, och notera i `docs/installation.md` (skapa filen, inga hemligheter
   koden finns: ett GitHub-repo (`ägare/namn`), en lokal mapp, eller ingen.
 - Deras webbplats.
 - Vilken AI-tjänst (Claude, OpenAI eller Mistral) och vilken databas (Cloudflare D1, MySQL,
-  MariaDB, Postgres), och om agenten ska köras på GitHub eller en egen server. Har de inga
+  MariaDB, Postgres, SQL Server), och om agenten ska köras på GitHub eller en egen server. Har de inga
   önskemål: Claude, D1 och GitHub. Förklara valen med tabellerna i README, Välja AI-tjänst och
   databas. Kräver de att allt stannar i EU: Mistral och en databas inom EU. Egen server:
   `docs/egen-server.md` i stället för GitHub-stegen nedan.
@@ -49,7 +49,7 @@ dem köra `node uppsattning.mjs` i stället för att klistra in secrets och vari
 Uppsättningen frågar efter AI-tjänst och databas först. Kör sedan läget `kontroll` och gå
 igenom raderna: ✗ måste rättas, ! bör rättas. Kontrollera:
 - Med D1: databasen skapas med jurisdiktion EU, och Cloudflare-nyckeln har bara Account, D1, Edit.
-- Med MySQL, MariaDB eller Postgres: en egen databasanvändare med rätt bara till agentens
+- Med MySQL, MariaDB, Postgres eller SQL Server: en egen databasanvändare med rätt bara till agentens
   databas, `MEJL_DATABAS` som variabel och `MEJL_DATABAS_URL` som secret. Kör agenten på GitHub
   måste databasen tillåta anslutningar utifrån (cPanel: Remote MySQL).
 - Med OpenAI: `MEJL_MODELL` är satt. Med OpenAI eller Mistral: säg att kostnaden i veckorapporten

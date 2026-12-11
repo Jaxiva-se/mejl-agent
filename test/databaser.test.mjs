@@ -1,9 +1,10 @@
 /*
-  Samma flöde mot varje databas. Filen körs alltid; MySQL/MariaDB och Postgres när det finns en
-  testdatabas att tömma:
+  Samma flöde mot varje databas. Filen körs alltid; MySQL/MariaDB, Postgres och SQL Server när
+  det finns en testdatabas att tömma:
 
     MEJL_TEST_MYSQL_URL=mysql://mejl:mejl@127.0.0.1:3307/mejl
     MEJL_TEST_POSTGRES_URL=postgres://postgres@127.0.0.1:5433/mejl
+    MEJL_TEST_SQLSERVER_URL=sqlserver://sa:lösenord@127.0.0.1:1433/mejl
 
   Testet tar bort mejlagentens tabeller i den databasen först.
 */
@@ -33,6 +34,7 @@ const targets = [
   { namn: "fil", env: async () => ({ MEJL_DATABAS: "fil", MEJL_DB: path.join(await mkdtemp(path.join(tmpdir(), "db-")), "a.sqlite") }) },
   { namn: "mysql", url: process.env.MEJL_TEST_MYSQL_URL, env: async () => ({ MEJL_DATABAS: "mysql", MEJL_DATABAS_URL: process.env.MEJL_TEST_MYSQL_URL }) },
   { namn: "postgres", url: process.env.MEJL_TEST_POSTGRES_URL, env: async () => ({ MEJL_DATABAS: "postgres", MEJL_DATABAS_URL: process.env.MEJL_TEST_POSTGRES_URL }) },
+  { namn: "sqlserver", url: process.env.MEJL_TEST_SQLSERVER_URL, env: async () => ({ MEJL_DATABAS: "sqlserver", MEJL_DATABAS_URL: process.env.MEJL_TEST_SQLSERVER_URL }) },
 ];
 
 for (const target of targets) {
@@ -121,10 +123,11 @@ test("valet av databas", () => {
   assert.equal(databaseKind({ MEJL_D1_DATABASE_ID: "x" }), "d1");
   assert.equal(databaseKind({ MEJL_DATABAS: "MariaDB" }), "mysql");
   assert.equal(databaseKind({ MEJL_DATABAS: "postgresql", MEJL_D1_DATABASE_ID: "x" }), "postgres");
-  assert.throws(() => databaseKind({ MEJL_DATABAS: "oracle" }), /d1, fil, mysql eller postgres/);
+  assert.equal(databaseKind({ MEJL_DATABAS: "mssql" }), "sqlserver");
+  assert.throws(() => databaseKind({ MEJL_DATABAS: "oracle" }), /d1, fil, mysql, postgres eller sqlserver/);
 });
 
-test("frågorna översätts till MySQL och Postgres", () => {
+test("frågorna översätts till MySQL, Postgres och SQL Server", () => {
   const ignore = "INSERT OR IGNORE INTO utkast (a, b) VALUES (?, ?)";
   assert.equal(translate(ignore, "mysql"), "INSERT IGNORE INTO utkast (a, b) VALUES (?, ?)");
   assert.equal(translate(ignore, "postgres"), "INSERT INTO utkast (a, b) VALUES ($1, $2) ON CONFLICT DO NOTHING");
@@ -132,6 +135,11 @@ test("frågorna översätts till MySQL och Postgres", () => {
   assert.equal(translate(upsert, "mysql"), "INSERT INTO lage (nyckel, varde) VALUES (?, ?) ON DUPLICATE KEY UPDATE varde = VALUES(varde)");
   assert.equal(translate(upsert, "postgres"), "INSERT INTO lage (nyckel, varde) VALUES ($1, $2) ON CONFLICT (nyckel) DO UPDATE SET varde = excluded.varde");
   assert.equal(translate(upsert, "sqlite"), upsert);
+  assert.match(translate(upsert, "mssql"), /^MERGE INTO lage WITH \(HOLDLOCK\)\s+USING \(SELECT @p1 AS nyckel, @p2 AS varde\) AS excluded\s+ON lage\.nyckel = excluded\.nyckel\s+WHEN MATCHED THEN UPDATE SET varde = excluded\.varde\s+WHEN NOT MATCHED THEN INSERT \(nyckel, varde\) VALUES \(excluded\.nyckel, excluded\.varde\);$/);
+  assert.match(translate(ignore, "mssql"), /ON utkast\.message_id = excluded\.message_id/);
+  assert.doesNotMatch(translate(ignore, "mssql"), /WHEN MATCHED/);
+  assert.equal(translate("SELECT id FROM mejl WHERE length(text) > ? ORDER BY id LIMIT ?", "mssql"), "SELECT id FROM mejl WHERE LEN(text) > @p1 ORDER BY id OFFSET 0 ROWS FETCH NEXT @p2 ROWS ONLY");
+  assert.equal(translate("ALTER TABLE x ADD COLUMN y TEXT", "mssql"), "ALTER TABLE x ADD y TEXT");
 });
 
 test("lösenordet i databasadressen syns aldrig i ett fel", async () => {

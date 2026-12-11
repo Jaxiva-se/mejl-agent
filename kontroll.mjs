@@ -16,7 +16,7 @@ import { embedder, vectorModel } from "./lib/vektor.js";
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 /** The secrets this setup needs: the mailbox, the database that is chosen and the AI service's key. */
 export function neededSecrets(env) {
-  const db = { d1: ["MEJL_D1_DATABASE_ID", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"], mysql: ["MEJL_DATABAS_URL"], postgres: ["MEJL_DATABAS_URL"], fil: [] };
+  const db = { d1: ["MEJL_D1_DATABASE_ID", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"], mysql: ["MEJL_DATABAS_URL"], postgres: ["MEJL_DATABAS_URL"], sqlserver: ["MEJL_DATABAS_URL"], fil: [] };
   let kind = "fil";
   try {
     kind = databaseKind(env);
@@ -67,7 +67,7 @@ export async function check({ env = process.env, ai, log = console.log, ...deps 
     await db.close();
     ok(`Databasen svarar (${db.namn}), arkivet har ${r?.n ?? 0} mejl`);
     // On GitHub the computer is wiped after each run, so a file would lose the archive.
-    if (db.namn === "fil" && env.GITHUB_ACTIONS === "true") bad("Databasen är en fil, och den försvinner efter varje körning på GitHub. Välj d1, mysql eller postgres med MEJL_DATABAS.");
+    if (db.namn === "fil" && env.GITHUB_ACTIONS === "true") bad("Databasen är en fil, och den försvinner efter varje körning på GitHub. Välj d1, mysql, postgres eller sqlserver med MEJL_DATABAS.");
     else if (db.namn === "fil") warn(`Databasen är filen ${env.MEJL_DB || ".mejl.sqlite"}. Ta säkerhetskopior av den.`);
   } catch (e) {
     bad(`Databasen: ${e.message}`);
