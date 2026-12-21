@@ -169,7 +169,18 @@ serverns utkastmapp, eller sätt `MEJL_UTKASTMAPP` till den mapp hon använder m
   och svara på veckorapporten med numren på de regler du vill ha.
 - Sätt upp utlösaren och adminsidan (README, Utlösaren och adminsidan). GitHubs schema hoppar
   ofta över körningar; utlösaren gör inte det. Glöm inte `MEJL_UTLOSARE` = `true` efteråt.
+- Kommer mejl från ett kontaktformulär på webbplatsen: sätt variabeln `MEJL_EGNA` till formulärets
+  avsändaradress, så svarar agenten besökaren och inte formuläret.
 - Följ upp dagen efter på adminsidan: har den kört, hur många utkast, några fel?
+
+## Efter starten
+
+- **Hur bra är utkasten?** Läget `provbank` låter agenten svara på gamla frågor och jämför med det
+  som skickades. Det tar samma frågor varje gång, så två körningar går att jämföra. Säg vad det
+  kostar innan du kör. `bedom` bedömer de sparade utkasten igen utan att skriva nya, och `monster`
+  sammanfattar skälen igen.
+- **Någon vill bli raderad:** användaren lägger adressen i secret `MEJL_RADERA`, kör läget `radera`
+  och tar sedan bort secreten. Be aldrig om adressen i chatten. Mejlen i brevlådan tas bort för hand.
 
 ## När något går fel
 
@@ -187,4 +198,6 @@ serverns utkastmapp, eller sätt `MEJL_UTKASTMAPP` till den mapp hon använder m
 | `MEJL_IMAP_HOST saknas` för en brevlåda under brevlador/ | Secrets saknar brevlådans prefix | Lägg dem med prefixet från brevlada.json |
 | Mejlet "utlösaren har slutat starta körningar" | Tokenen har gått ut eller workern är av | Ny fine-grained token, byt `GITHUB_TOKEN` i workern |
 | `Frågor med svar i arkivet: 0` | Frågorna ligger i olästa mappar | Kör `mappar`, kontrollera `MEJL_UTESLUT` |
-| Spara nya regler stoppas | `main` är skyddad | Ge Actions skrivrätt, eller lägg in reglerna för hand |
+| Spara nya regler stoppas | `main` är skyddad | Ge Actions skrivrätt, eller lägg in reglerna för hand: de står i veckorapporten |
+| `AI-tjänsten svarade med fel ... Inget mejl har hoppats över` | Tjänsten är nere, nyckeln är fel eller pengarna är slut | Vänta, eller rätta nyckeln eller saldot. Nästa körning fortsätter där den stannade |
+| Inget larm fast körningarna står still | GitHub har stoppat allt (betalning eller utgiftsgräns), även larmet | Settings, Billing på GitHub. Titta på adminsidan |
