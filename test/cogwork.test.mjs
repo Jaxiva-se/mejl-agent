@@ -33,6 +33,7 @@ test("kurserna hamnar i kunskapen, och en nere portal stoppar inget", async () =
   assert.match(k.text, /^# Kurser just nu/m);
   assert.deepEqual(k.kallor, [{ url: "dans.se (2 kurser)", ok: true, fel: undefined }]);
   const down = await knowledge(env, { fetchImpl: async () => ({ ok: false, status: 503 }) });
-  assert.doesNotMatch(down.text, /Kurser just nu/);
+  assert.match(down.text, /gick inte att hämta\. Du vet alltså inte/);
+  assert.doesNotMatch(down.text, /Salsa 1/);
   assert.equal(down.kallor[0].ok, false);
 });

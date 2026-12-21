@@ -14,8 +14,8 @@
 
   Skriver bara antal, aldrig avsändare eller innehåll.
 */
-import { archivedUids, CITAT, getState, open, saveMail, setState } from "./lib/db.js";
-import { connect, findFolder, mailFolders, readFolder } from "./lib/imap.js";
+import { archivedUids, CITAT, getState, open, saveMail, sensitiveIds, setState } from "./lib/db.js";
+import { connect, excludedFolders, findFolder, mailFolders, messageIds, readFolder } from "./lib/imap.js";
 import { parseMail } from "./lib/text.js";
 
 // Per call to the database: at most this many mails, and at most about this much text.
@@ -43,6 +43,11 @@ export async function importAll({ env = process.env, since, log = console.log, c
     result.in = { lasta: 0, olasbara: 0 };
     result.ut = { lasta: 0, olasbara: 0 };
     if (exclude.length) log(`Läses aldrig: ${exclude.join(", ")}`);
+    // Answers in threads from the excluded folders stay out too, and mail found sensitive before:
+    // our answer in the sent folder is about the same thing, and quotes the question.
+    const hidden = await sensitiveIds(db);
+    for (const id of await messageIds(client, await excludedFolders(client, exclude))) hidden.add(id);
+    let utelamnade = 0;
     for (const { path: mapp, sent: isSent } of folders) {
       // Mail already in the archive is not fetched again, unless the server has renumbered the
       // folder (UIDVALIDITY) since the last import. The mark is set before reading, so a run that
@@ -68,12 +73,16 @@ export async function importAll({ env = process.env, since, log = console.log, c
       for (let attempt = 1; ; attempt++) {
         let shown = 0;
         try {
-          await readFolder(client, mapp, { since, skip }, async ({ uid, raw }, { klara, totalt }) => {
+          await readFolder(client, mapp, { since, skip }, async ({ uid, raw, mottaget }, { klara, totalt }) => {
             try {
-              const m = await parseMail(raw, { mapp, uid, riktning: isSent ? "ut" : "in" });
+              const m = await parseMail(raw, { mapp, uid, riktning: isSent ? "ut" : "in", mottaget });
               if (!isSent && ours(m)) m.riktning = "ut";
-              batch.push(m);
-              result[m.riktning].lasta++;
+              if ([m.messageId, m.svarPa, ...m.references].some((id) => hidden.has(id))) {
+                utelamnade++;
+              } else {
+                batch.push(m);
+                result[m.riktning].lasta++;
+              }
               bytes += (m.text.length + m.citat.length) * 2 + m.amne.length + 300;
             } catch {
               failed++;
@@ -99,6 +108,7 @@ export async function importAll({ env = process.env, since, log = console.log, c
       }
       log(`${namn}: ${count} mejl lästa${before ? `, ${before} fanns redan` : ""}${failed ? `, ${failed} gick inte att läsa` : ""}`);
     }
+    if (utelamnade) log(`Utelämnade för att de hör till en utesluten mapp eller ett känsligt mejl: ${utelamnade}`);
     const [pairs] = await db.query(`SELECT COUNT(DISTINCT f.id) AS n FROM mejl f JOIN mejl s ON s.svar_pa = f.message_id AND s.riktning = 'ut' WHERE f.riktning = 'in'`);
     result.besvarade = pairs?.n ?? 0;
     const [quoted] = await db.query(`SELECT COUNT(*) AS n FROM mejl WHERE mapp = ?`, [CITAT]);

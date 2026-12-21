@@ -30,14 +30,14 @@ on:
     # Weekly report, Monday 06:23 UTC (07:23 Swedish winter time).
     - cron: "23 6 * * 1"
     # The watch, once a day (11:37 Swedish winter time): with the trigger on, it checks that the
-    # trigger has started runs the last day, and puts a mail in the inbox if not.
+    # trigger has started the latest runs and that one succeeded, and puts a mail in the inbox if not.
     - cron: "37 10 * * *"
   workflow_dispatch:
     inputs:
       lage:
-        description: "kor: nya mejl får utkast. importera: läs in historiken till arkivet. prov: importera till en tillfällig databas på GitHub, utan den riktiga databasen, och skriv utkast till de senaste mejlen i inkorgen. mappar: visa brevlådans mappar och vilka som läses, utan att läsa några mejl. rapport: lägg veckorapporten i inkorgen nu. testutkast: lägg ett testutkast i varje utkastmapp. kontroll: kontrollera att allt är på plats. provbank: låt agenten svara på gamla frågor och bedöm utkasten mot det som skickades (kostar två anrop per fråga). monster: sammanfatta skälen från senaste provbänken igen, utan nya utkast (ett anrop)."
+        description: "kor: nya mejl får utkast. importera: läs in historiken till arkivet. prov: importera till en tillfällig databas på GitHub, utan den riktiga databasen, och skriv utkast till de senaste mejlen i inkorgen. mappar: visa brevlådans mappar och vilka som läses, utan att läsa några mejl. rapport: lägg veckorapporten i inkorgen nu. testutkast: lägg ett testutkast i varje utkastmapp. kontroll: kontrollera att allt är på plats. provbank: låt agenten svara på gamla frågor och bedöm utkasten mot det som skickades (kostar två anrop per fråga). bedom: bedöm de sparade utkasten från senaste provbänken igen. monster: sammanfatta skälen från senaste provbänken igen, utan nya utkast (ett anrop). radera: ta bort en person ur arkivet, adressen i secret MEJL_RADERA."
         type: choice
-        options: [kontroll, kor, importera, prov, mappar, rapport, testutkast, provbank, monster]
+        options: [kontroll, kor, importera, prov, mappar, rapport, testutkast, provbank, bedom, monster, radera]
         default: kor
       brevlada:
         description: "Bara en brevlåda (namnet på mappen under brevlador/). Tomt är alla."
@@ -49,19 +49,24 @@ on:
         description: "Bara för importera och prov: läs mejl från och med detta datum (2024-01-01). Tomt är allt."
         required: false
   pull_request:
+  # The tests also run when code is pushed straight to main. The agent's own commits (new rules)
+  # are made with the workflow's token and start nothing.
+  push:
+    branches: [main]
+    paths: ["**.js", "**.mjs", "package*.json", ".github/workflows/mejl.yml"]
 
 permissions:
   contents: read
 jobs:
   test:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with: { node-version: 22, cache: npm, cache-dependency-path: package-lock.json }
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - run: npm test
   # Which mailboxes to run: brevlador/<namn>/ in the repository, or the repository itself.
   lista:
@@ -154,7 +159,7 @@ jobs:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with: { node-version: 22, cache: npm, cache-dependency-path: package-lock.json }
-      - run: npm ci --omit=dev
+      - run: npm ci --omit=dev --ignore-scripts
       - name: Kontrollera att databasen är inställd
         if: inputs.lage != 'prov' && inputs.lage != 'mappar' && inputs.lage != 'testutkast' && inputs.lage != 'kontroll'
         # A file would land on the runner and vanish with it: D1, MySQL, MariaDB, Postgres or SQL Server.
@@ -210,16 +215,26 @@ jobs:
             git pull --rebase origin "$GITHUB_REF_NAME" && git push origin "HEAD:$GITHUB_REF_NAME" && exit 0
             sleep 5
           done
-          echo "Reglerna gick inte att spara i repot. De står i körningens sammanfattning."
+          echo "Reglerna gick inte att spara i repot. De står i nästa veckorapport."
           exit 1
       - name: Provbänken
         if: github.event_name == 'workflow_dispatch' && inputs.lage == 'provbank'
         env:
           MEJL_PROVBANK_ANTAL: ${{ inputs.antal || 100 }}
+          MEJL_PROVBANK_MANADER: ${{ vars.MEJL_PROVBANK_MANADER || 12 }}
         run: node provbank.mjs
+      - name: Bedöm provbänken igen
+        if: github.event_name == 'workflow_dispatch' && inputs.lage == 'bedom'
+        run: node provbank.mjs --bedom
       - name: Mönstren i provbänken
         if: github.event_name == 'workflow_dispatch' && inputs.lage == 'monster'
         run: node provbank.mjs --monster
+      - name: Radera en person ur arkivet
+        # The address is a secret, so that it is never in the log. Remove the secret afterwards.
+        if: github.event_name == 'workflow_dispatch' && inputs.lage == 'radera'
+        env:
+          MEJL_RADERA: ${{ secrets.MEJL_RADERA }}
+        run: node radera.mjs
       - name: Veckorapport
         if: (github.event_name == 'schedule' && github.event.schedule == '23 6 * * 1') || inputs.lage == 'rapport'
         run: node rapport.mjs

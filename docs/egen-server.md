@@ -38,14 +38,14 @@ Kör `crontab -e` som den användare som äger mappen och lägg in (byt sökväg
 CRON_TZ=Europe/Stockholm
 TZ=Europe/Stockholm
 # Nya mejl får utkast, varje kvart 08 till 18 på vardagar. Stannar körningen läggs ett larm i inkorgen.
-*/15 8-18 * * 1-5  cd /home/mejl/mejlagenten && (node --env-file=.env kor.mjs || LAGE=kor node --env-file=.env larm.mjs) >> logg.txt 2>&1
+*/15 8-18 * * 1-5  cd /home/mejl/mejlagenten && (flock -n -E 0 /tmp/mejlagenten.lock node --env-file=.env kor.mjs || LAGE=kor node --env-file=.env larm.mjs) >> logg.txt 2>&1
 # Veckorapporten, måndag 07.23.
-23 7 * * 1         cd /home/mejl/mejlagenten && (node --env-file=.env rapport.mjs || LAGE=rapport node --env-file=.env larm.mjs) >> logg.txt 2>&1
+23 7 * * 1         cd /home/mejl/mejlagenten && (flock -w 600 /tmp/mejlagenten.lock node --env-file=.env rapport.mjs || LAGE=rapport node --env-file=.env larm.mjs) >> logg.txt 2>&1
 ```
 
-- Körningarna får inte gå samtidigt mot samma brevlåda. En körning tar oftast under en minut;
-  är den långsammare, gör intervallet längre eller använd `flock`:
-  `flock -n /tmp/mejlagenten.lock node --env-file=.env kor.mjs`.
+- Körningarna får inte gå samtidigt mot samma brevlåda: då kan ett mejl få två utkast. `flock` ser
+  till det, och hoppar över en körning om den förra inte är klar. Kör ni agenten för flera
+  brevlådor på samma server: en egen låsfil för varje.
 - Påminnelsen om veckorapporten (`MEJL_PAMINNELSE_DAG`) sköts av `kor.mjs` och behöver inget eget
   schema.
 - Loggen visar bara antal och kategorier, aldrig mejlens innehåll. Sätt `MEJL_LARM_LANK` om
@@ -85,3 +85,4 @@ Tabellerna uppdateras av sig själva vid nästa körning.
   med `kor.mjs`, `node --env-file=.env importera.mjs --bara-mappar` och
   `node --env-file=.env testutkast.mjs`.
 - Provbänken: `node --env-file=.env provbank.mjs` (antal med `MEJL_PROVBANK_ANTAL`).
+- Radera en person: `MEJL_RADERA=adressen node --env-file=.env radera.mjs`.

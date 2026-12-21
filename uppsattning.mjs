@@ -21,7 +21,7 @@ const AI = {
 const DATABASES = {
   d1: [
     ["MEJL_D1_DATABASE_ID", "D1-databasens id (Cloudflare, D1, databasen)", false],
-    ["MEJL_CLOUDFLARE_API_TOKEN", "Cloudflare-nyckeln med bara D1: Edit", true],
+    ["MEJL_CLOUDFLARE_API_TOKEN", "Cloudflare-nyckeln med bara D1: Edit", true, "CLOUDFLARE_API_TOKEN"],
     ["CLOUDFLARE_ACCOUNT_ID", "Cloudflare-kontots id (Account home)", false],
   ],
   mysql: [["MEJL_DATABAS_URL", "mysql://användare:lösenord@server:3306/databas", true]],
@@ -57,6 +57,25 @@ function gh(args, input) {
   const r = spawnSync("gh", args, { input, encoding: "utf8" });
   if (r.error) throw new Error("Hittar inte gh. Installera GitHub CLI och kör gh auth login.");
   if (r.status !== 0) throw new Error((r.stderr || "").trim() || `gh ${args[0]} misslyckades`);
+  return r.stdout ?? "";
+}
+
+/** The value a variable has now, or "". */
+async function current(name, toEnv) {
+  if (!toEnv) return (JSON.parse(gh(["variable", "list", "--json", "name,value"]) || "[]").find((v) => v.name === name)?.value ?? "").trim();
+  const line = (await readFile(".env", "utf8").catch(() => "")).split("\n").find((l) => l.startsWith(`${name}=`));
+  return (line ?? "").slice(name.length + 1).replace(/^(['"`])(.*)\1$/, "$2").trim();
+}
+
+/** Removes variables, those that exist. */
+async function forget(names, toEnv) {
+  if (toEnv) {
+    const old = await readFile(".env", "utf8").catch(() => "");
+    if (old) await writeFile(".env", old.split("\n").filter((l) => !names.includes(l.split("=")[0])).join("\n"), { mode: 0o600 });
+    return;
+  }
+  const have = JSON.parse(gh(["variable", "list", "--json", "name"]) || "[]").map((v) => v.name);
+  for (const n of names) if (have.includes(n)) gh(["variable", "delete", n]);
 }
 
 async function choose(question, options, fallback) {
@@ -84,15 +103,23 @@ async function main() {
   if (!toEnv) gh(["auth", "status"]);
   const ai = await choose("AI-tjänst", ["claude", "openai", "mistral"], "claude");
   const db = await choose("Databas", toEnv ? ["d1", "mysql", "mariadb", "postgres", "sqlserver", "fil"] : ["d1", "mysql", "mariadb", "postgres", "sqlserver"], "d1");
-  const variables = { MEJL_AI: ai === "claude" ? "" : ai, MEJL_DATABAS: db === "d1" ? "" : db };
+  // Always written, also the standard choices: otherwise an earlier choice would stay.
+  const variables = { MEJL_AI: ai, MEJL_DATABAS: db };
+  // Models belong to one service: with another one, the old names would stop every run.
+  const before = await current("MEJL_AI", toEnv);
+  if ((before || "claude") !== ai) {
+    await forget(["MEJL_MODELL", "MEJL_SORTERA_MODELL", "MEJL_BEDOM_MODELL", "CLAUDE_MODEL"], toEnv);
+    console.log("  Modellvalen för den förra AI-tjänsten är borttagna.");
+  }
   if (ai !== "claude") variables.MEJL_MODELL = await ask(`MEJL_MODELL (vilken ${ai}-modell som skriver utkasten${ai === "mistral" ? ", tomt är mistral-large-latest" : ""})`, false);
   const envValues = {};
 
   console.log("\nSecrets (lösenord och nycklar syns inte när du skriver):");
-  for (const [name, help, hidden] of [...MAILBOX, ...AI[ai], ...DATABASES[db]]) {
+  for (const [name, help, hidden, envName] of [...MAILBOX, ...AI[ai], ...DATABASES[db]]) {
     const value = await ask(`${name} (${help})`, hidden);
     if (!value) continue;
-    if (toEnv) envValues[name] = value;
+    // On GitHub the workflow hands MEJL_CLOUDFLARE_API_TOKEN over under the name the code reads.
+    if (toEnv) envValues[envName ?? name] = value;
     else gh(["secret", "set", name], value);
     console.log(`  ✓ ${name}`);
   }

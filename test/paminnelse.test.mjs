@@ -39,3 +39,16 @@ test("veckorapporten läggs i inkorgen igen på onsdag om ingen svarat, en gång
   assert.equal(await remind({ db, env: { ...env, MEJL_PAMINNELSE_DAG: "av" }, now: new Date("2026-12-09T08:13:00Z"), append, log }), false);
   await db.close();
 });
+
+test("en missad veckorapport görs av den vanliga körningen, en gång", async () => {
+  const { reportDone, reportDue } = await import("../rapport.mjs");
+  const db = (senast) => ({ query: async () => (senast ? [{ varde: senast }] : []) });
+  const due = (senast, now) => reportDue(db(senast), new Date(now));
+  // Made last Monday (14 December 2026).
+  assert.equal(await due("2026-12-14T06:23:00Z", "2026-12-21T07:13:00Z"), false, "måndag 08:13: schemat kan vara försenat");
+  assert.equal(await due("2026-12-14T06:23:00Z", "2026-12-21T09:13:00Z"), true);
+  assert.equal(await due("2026-12-14T06:23:00Z", "2026-12-23T07:13:00Z"), true);
+  assert.equal(await due("2026-12-21T06:23:00Z", "2026-12-23T07:13:00Z"), false);
+  assert.equal(await due(null, "2026-12-23T07:13:00Z"), false, "aldrig gjord: agenten är nyss igång");
+  assert.equal(await reportDone(db("2026-12-20T23:30:00Z"), new Date("2026-12-21T09:00:00Z")), true, "måndag i svensk tid");
+});

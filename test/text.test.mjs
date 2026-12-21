@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ftsQuery, parseMail, quotedText, skipReason, stripQuoted } from "../lib/text.js";
+import { belowQuote, ftsQuery, htmlToText, parseMail, quotedText, skipReason, stripQuoted } from "../lib/text.js";
 import { knowledge } from "../lib/kunskap.js";
 import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -33,7 +33,7 @@ test("ett mejl blir en rad i arkivet", async () => {
 
 test("mejl utan Message-ID får ett eget, och HTML blir text", async () => {
   const m = await parseMail(mail(["From: a@b.se", "Content-Type: text/html; charset=utf-8"], "<p>Hej</p><p>Vad kostar <b>salsa</b>?</p>"), { mapp: "INBOX", uid: 3, riktning: "in" });
-  assert.equal(m.messageId, "saknas-INBOX-3");
+  assert.match(m.messageId, /^saknas-INBOX-3-[0-9a-f]{12}$/);
   assert.equal(m.text, "Hej\nVad kostar salsa?");
 });
 
@@ -136,4 +136,69 @@ test("källor på webben blir kunskap med adressen, och en trasig sida stoppar i
   assert.doesNotMatch(k.text, /Meny|x\(\)/);
   assert.deepEqual(k.kallor.map((c) => c.ok), [true, false, true]);
   assert.equal(pageText("Bara text"), "Bara text");
+});
+
+test("citat: fler rubriker, radbrytna rubriker, och svar som står under citatet", () => {
+  const q = "\n> Hej, när börjar kursen?";
+  for (const head of ["mån 5 okt. 2026 kl. 09:00 skrev Anna Berg <anna@example.com>:", "2026-10-05 09:00 skrev Anna Berg:", "Den mån 5 okt. 2026 kl 09:00\nAnna Berg <anna@example.com>\nskrev:", "On Mon, Oct 5, 2026 at 9:00 AM Anna Berg\n<anna@example.com> wrote:"]) {
+    assert.equal(stripQuoted(`Tack!\n\n${head}${q}`), "Tack!", head);
+  }
+  // Ordinary sentences are not headers.
+  for (const text of ["Tisdag kl. 18:00 skrev jag till er om det här:\nkursen i salsa", "Den nya kursen, vad kostar den:\n500 kr?", "Lördag passar bäst:\nkl. 14:00", "Hej!\nFrån början var kursen 18:00 men i fredags skrev läraren så här i gruppen:\n\"vi börjar 19 i stället\"\nStämmer det?", "Hi\nOn your page it says 18:00 but the teacher wrote this to me:\nstart is at 19.\nWhich is right?", "Hej!\n5 oktober 2026 fick jag ett mejl där ni skrev följande:\nkursen är full.\nStämmer det?"]) assert.equal(stripQuoted(text), text);
+  const under = "Den 5 okt. 2026 kl. 09:00 skrev Info <info@exempel.se>:\n> Vilken dag passar?\n\nTorsdag passar bra.";
+  assert.equal(stripQuoted(under), "");
+  assert.equal(belowQuote(under), "Torsdag passar bra.");
+  assert.equal(belowQuote("Den 5 okt. 2026 kl. 09:00 skrev Info <info@exempel.se>:\nVilken dag passar?"), "", "ett omärkt citat är inte kundens ord");
+});
+
+test("HTML: entiteter en gång, och blockquote som citat", () => {
+  assert.equal(htmlToText("<p>5 &lt; 6 &amp;lt; &aring;&#228;&#xF6; &euro;</p>"), "5 < 6 &lt; åäö €");
+  assert.equal(stripQuoted(htmlToText("<div>Ja tack!</div><div>Den 5 okt. 2026 kl. 09:00 skrev Info:</div><blockquote><p>Vill du ha platsen?</p></blockquote>")), "Ja tack!");
+  assert.equal(htmlToText("<blockquote>ett<br>två</blockquote>svar"), "> ett\n> två\nsvar");
+});
+
+test("bara ämne, bara bild och formulär från noreply får svar", async () => {
+  const egna = ["info@exempel.se", "noreply@exempel.se"];
+  const parse = (h, b = "") => parseMail(mail(h, b), { mapp: "INBOX", uid: 1, riktning: "in" });
+  assert.equal(skipReason(await parse(["From: kim@example.com", "Subject: När öppnar ni?"]), { egna }), null);
+  assert.equal(skipReason(await parse(["From: kim@example.com", "Subject: Re: SV:"]), { egna }), "tomt mejl");
+  assert.equal(skipReason({ ...(await parse(["From: kim@example.com"])), bilagor: ["bild.png"] }, { egna }), null);
+  assert.equal(skipReason(await parse(["From: noreply@exempel.se", "Reply-To: kim@example.com"], "Hej!"), { egna }), null);
+  assert.equal(skipReason(await parse(["From: noreply@exempel.se", "Reply-To: noreply@annat.se"], "Hej!"), { egna }), "avsändare som inte tar emot svar");
+});
+
+test("frågan i ett långt mejl kommer först bland sökorden", () => {
+  const long = Array.from({ length: 60 }, (_, i) => `utfyllnad${String.fromCharCode(97 + (i % 26))}${String.fromCharCode(97 + Math.floor(i / 26))}`).join(" ");
+  assert.match(ftsQuery(`${long}. Kan jag byta till bachata?`), /^"byta" OR "bachata"/);
+});
+
+test("citat från iPhone, där rubriken själv står bakom >", async () => {
+  const raw = mail(["From: info@exempel.se", "Subject: Re: Kurs", "Message-ID: <i@x>"], "Ja det går bra!\n\nSkickat från min iPhone\n\n> 5 okt. 2026 kl. 09:00 skrev Anna <anna@example.com>:\n> \n> Kan jag byta till tisdag?\n");
+  const m = await parseMail(raw, { mapp: "Sent", uid: 1, riktning: "ut" });
+  assert.equal(m.citat, "Kan jag byta till tisdag?");
+  assert.equal(m.text, "Ja det går bra!\n\nSkickat från min iPhone");
+});
+
+test("HTML från Outlook med radbrytning efter br: det citerade tas bort", async () => {
+  const raw = mail(["From: a@example.com", "Subject: Re: Kurs", "Message-ID: <o@x>", "Content-Type: text/html; charset=utf-8"], '<p>Tisdag</p><hr><div id="divRplyFwdMsg"><b>Från:</b> USC &lt;i@u.se&gt;<br>\r\n<b>Skickat:</b> den 5 oktober 2026<br>\r\n<b>Till:</b> A<br>\r\n<b>Ämne:</b> Kurs<br>\r\n<br>\r\nVilken dag?</div>');
+  const m = await parseMail(raw, { mapp: "INBOX", uid: 1, riktning: "in" });
+  assert.equal(m.text, "Tisdag");
+  assert.equal(m.citat, "Vilken dag?");
+});
+
+test("bara den hälsades namn döljs i tidigare svar, inte ord som liknar det", () => {
+  const show = (svar) => userPrompt({ amne: "x", datum: "2026-10-05", helText: "Hej" }, [{ amne: "Kursen", datum: "2026-01-01", fraga: "Vad kostar kursen?\nPer", svar }]);
+  assert.match(show("Hej! Kursen kostar 1200 kr per person. Vi ses!"), /Hej! Kursen kostar 1200 kr per person\. Vi ses!/);
+  const per = show("Hej Per! Det kostar 1200 kr per person.");
+  assert.match(per, /Hej \[namn\]! Det kostar 1200 kr per person\./);
+  assert.match(per, /Vad kostar kursen\?\n\[namn\]/);
+  assert.match(show("Hej Maj Berg, ja till 17 maj."), /Hej \[namn\] \[namn\], ja till 17 maj\./);
+  assert.match(show("Hallå, Anna!\nJa."), /Hallå, \[namn\]!/);
+  for (const h of ["Hej hej", "Hejhej", "Hey", "Good morning", "Bästa", "Hi there", "God eftermiddag", "Tack"]) assert.doesNotMatch(show(`${h} Anna!\nJa.`), /Anna/, h);
+});
+
+test("citat från Outlook på webben, under en rad med understreck", () => {
+  const t = "Ja tack!\n\n________________________________\nFrån: USC <i@x.se>\nSkickat: den 5 oktober 2026 09:00\nTill: Anna <a@x.se>\nÄmne: Kurs\n\nVill du ha platsen?";
+  assert.equal(stripQuoted(t), "Ja tack!");
+  assert.equal(quotedText(t), "Vill du ha platsen?");
 });

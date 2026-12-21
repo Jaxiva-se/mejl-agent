@@ -28,15 +28,20 @@ Se [Välja AI-tjänst och databas](#välja-ai-tjänst-och-databas).
    paras ihop med sin fråga via tråden. Saknas frågan används kundens mejl som det står citerat
    i svaret.
 2. **Körning** (läget `kor`, en gång i timmen 09 till 17 när `MEJL_AGENT` är `true`):
-   - Nya mejl i skickat läses in, och varje svar jämförs med agentens utkast (lärandet).
+   - Nya mejl i skickat läses in, och varje svar jämförs med agentens utkast (lärandet). Svar på
+     mejl i en utesluten mapp läses inte in.
    - Nya mejl i inkorgen sparas. Nyhetsbrev, autosvar, studsar, besvarade mejl och trådar som
      är flaggade i inkorgen hoppas över.
-   - En liten, billig modell (Claude Haiku) sorterar bort det som inte väntar på svar.
+   - En liten, billig modell (Claude Haiku) sorterar bort det som inte väntar på svar. Den märker
+     också ut känsliga mejl (lön, ansökningar, myndigheter): de får utkast men sparas inte i arkivet. Den kan missa något, och importen av gamla mejl
+     sorteras inte: lägg sådant i en mapp i `MEJL_UTESLUT`.
    - De mest lika frågorna som ni svarat på förut hämtas ur arkivet, och tidigare mejl i samma
      tråd.
    - Claude får frågan med bifogade bilder och PDF:er, tråden, de tidigare svaren, kunskapen,
      mallarna och reglerna, och skriver ett utkast. Personnummer, telefonnummer, kort- och
      kontonummer och e-postadresser maskeras först.
+   - Går ett mejl inte att behandla provas det igen i nästa körning, högst tre gånger. Svarar
+     AI-tjänsten inte alls stannar körningen, och nästa fortsätter med samma mejl.
    - Utkastet läggs i utkastmappen med kundens mejl citerat under.
 3. **Veckorapport** (måndag 06:23 UTC): siffror, träffsäkerhet (andel utkast som skickades
    nästan som de var, med veckorna innan), uppskattad kostnad, vanligaste ämnen, vad agenten
@@ -49,8 +54,9 @@ rutan innan du skickar. Står en fråga ändå inne i en mening syns `[[se fråg
 
 När du har skickat läser agenten vad du svarade på frågorna. Svar som gäller alla kunder, som ett
 pris eller hur något går till, läggs sist i `regler.md` under "Svar på agentens frågor", så att
-agenten inte frågar igen. Svar som bara gäller en kund sparas inte. Ändra eller ta bort ett svar
-där som andra regler.
+agenten inte frågar igen. Svar som bara gäller en kund, ett visst datum eller den här terminen
+sparas inte. Era egna regler går före de sparade svaren. Veckorapporten listar det som sparats:
+stämmer något inte, ändra eller ta bort raden.
 
 ## Vad agenten vet
 
@@ -74,10 +80,21 @@ Mejlen innehåller personuppgifter och ligger i databasen (standard en Cloudflar
 inom EU), aldrig i repot. Loggarna visar bara antal och kategorier. Mejlens text, och bifogade
 bilder och PDF:er, skickas till den valda AI-tjänsten (standard Anthropic) när ett utkast skrivs, med personnummer, telefonnummer, kort- och
 kontonummer och e-postadresser maskerade (`lib/maska.js`). I bilder maskeras ingenting.
+Namn på kunden och det som står i mejlens text i övrigt maskeras inte.
 Veckorapporten skickar bara lärdomarna, som är allmänt formulerade.
 
 Arkivet rensas en gång om dagen: mejl äldre än `MEJL_SPARA_DAGAR` (730 dagar, två år) tas bort,
 med utkast och lärdomar från samma tid.
+
+**Det ni behöver ha på plats som personuppgiftsansvariga:** personuppgiftsbiträdesavtal med
+AI-tjänsten, databasens leverantör och GitHub, en rad om agenten i er registerförteckning, och
+besked i integritetspolicyn om att mejl behandlas med AI. Kontrollera i avtalen var uppgifterna
+behandlas och hur länge AI-tjänsten sparar dem.
+
+**Radera en person:** lägg adressen i secret `MEJL_RADERA`, kör läget `radera` och ta bort
+secreten. Mejl från och till adressen tas bort ur arkivet, med svar, utkast och lärdomar. Ta
+bort mejlen i brevlådan också. Skriver personen från en annan adress, eller nämns i någon annans
+mejl, hittas det inte.
 
 ## Sätta upp, steg för steg
 
@@ -143,7 +160,9 @@ med utkast och lärdomar från samma tid.
 | `kor` | En vanlig körning |
 | `rapport` | Lägger veckorapporten i inkorgen nu |
 | `testutkast` | Lägger ett testutkast i varje utkastmapp, så syns vilken e-postprogrammen använder |
-| `provbank` | Låter agenten svara på gamla frågor ur arkivet (fältet antal, standard 100). Modellen bedömer varje utkast mot svaret som skickades: samma, delvis eller annat i sak. Kör före och efter en ändring i regler eller kunskap. Till sist slår modellen ihop skälen för delvis och annat till några mönster med vad som skulle hjälpa (kunskap, regel, koppling till ett annat system); mönstren visas i körningen och i nästa veckorapport. Kostar två anrop per fråga och ett för mönstren; körningen visar vad den kostade |
+| `provbank` | Låter agenten svara på gamla frågor ur arkivet (fältet antal, standard 100). Modellen bedömer varje utkast mot svaret som skickades: samma, frågar granskaren om det som avgör, delvis eller annat i sak. Samma frågor används varje gång, och körningen visar hur många som blev bättre och sämre. Kör före och efter en ändring i regler eller kunskap. Till sist slår modellen ihop skälen för delvis och annat till några mönster med vad som skulle hjälpa (kunskap, regel, koppling till ett annat system); mönstren visas i körningen och i nästa veckorapport. Kostar två anrop per fråga och ett för mönstren; körningen visar vad den kostade |
+| `bedom` | Bedömer de sparade utkasten från senaste provbänken igen, utan nya utkast. Ett anrop per fråga |
+| `radera` | Tar bort en person ur arkivet (adressen i secret `MEJL_RADERA`) |
 | `monster` | Sammanfattar skälen från senaste provbänken igen, utan nya utkast. Ett anrop |
 
 ## Inställningar (variabler, alla valfria)
@@ -165,6 +184,7 @@ med utkast och lärdomar från samma tid.
 | `MEJL_SPARA_DAGAR` | `730` | Hur länge mejlen sparas i arkivet |
 | `MEJL_VEKTOR` | (av) | `på` (Cloudflare), `openai` eller `mistral` slår på sökning på innebörd (se nedan) |
 | `MEJL_BEDOM_MODELL` | `MEJL_MODELL` | Modellen som bedömer utkasten i provbänken. `av` stänger av bedömningen |
+| `MEJL_PROVBANK_MANADER` | `12` | Hur gamla frågor provbänken får ta |
 | `MEJL_PAMINNELSE_DAG` | `3` | Veckodagen (1 måndag) då veckorapporten läggs i inkorgen igen om ingen svarat på förslagen. `av` stänger av påminnelsen |
 | `MEJL_UTLOSARE` | (av) | `true` när utlösaren startar körningarna. GitHubs schema kör då bara veckorapporten |
 
@@ -178,7 +198,7 @@ med utkast och lärdomar från samma tid.
 - **Nyare Claude-modeller tar inte emot tvingade verktygsanrop** (`tool_choice`). Agenten ber om
   JSON enligt ett schema i stället (`lib/claude.js`).
 - **Är `main` skyddad** mot direkta ändringar kan flödet inte spara nya regler. Ge GitHub Actions
-  rätt att skriva, eller lägg in reglerna för hand från körningens sammanfattning.
+  rätt att skriva, eller lägg in reglerna för hand från veckorapporten.
 - **Låt utkasten ligga i brevlådans riktiga utkastmapp.** I en egen mapp, till exempel
   "Agentutkast", går de inte att skicka direkt från Outlook eller webbmejlen. Har brevlådan två
   utkastmappar (ofta Drafts och Utkast): kör läget `testutkast` och kontrollera att alla
@@ -310,17 +330,22 @@ kostnad och de senaste körningarna, per brevlåda. Bara antal, aldrig mejl.
    adminsidan).
 4. Repots `CLOUDFLARE_API_TOKEN` behöver **Workers Scripts: Edit** och **D1: Read**. Kör
    Actions, Utlösaren, Run workflow.
-5. Sätt `PA = "true"` och variabeln `MEJL_UTLOSARE` = `true` i repot. Då kör GitHubs eget schema
-   bara veckorapporten, så att körningarna inte blir dubbla.
+5. Sätt `PA = "true"` och variabeln `MEJL_UTLOSARE` = `true` i repot, båda samtidigt. Då kör
+   GitHubs eget schema bara veckorapporten och vakten, så att körningarna inte blir dubbla. Är
+   bara den ena satt blir det antingen dubbla körningar eller inga alls.
 6. Adminsidan: `https://mejlagenten.<ert-konto>.workers.dev/?nyckel=...`.
 
 **Larm:** stannar en körning lägger flödet ett kort mejl i inkorgen med länken till körningen
-(`larm.mjs`). Går brevlådan inte att nå kommer larmet inte fram; då mejlar GitHub repots ägare.
+(`larm.mjs`), högst ett om dagen för samma fel. Går brevlådan inte att nå kommer larmet inte fram; då mejlar GitHub repots ägare.
 
 **Vakt:** när `MEJL_UTLOSARE` är `true` kontrollerar GitHubs eget schema en gång om dagen
-(11.37 vintertid) att utlösaren har startat körningar det senaste dygnet. Har den inte det,
-till exempel för att GitHub-tokenen har gått ut, läggs ett mejl i inkorgen med vad som ska göras
+(11.37 vintertid) att utlösaren har startat de senaste körningarna och att någon har lyckats. Har
+den inte det, till exempel för att GitHub-tokenen har gått ut, läggs ett mejl i inkorgen med vad som ska göras
 (`vakt.mjs`). GitHub mejlar dessutom tokenens ägare innan den går ut.
+
+**Utgiftsgränsen för GitHub Actions:** är den nådd, eller går betalningen inte igenom, startar inga
+körningar alls, inte heller larmet och vakten. Då kommer bara GitHubs eget mejl till repots ägare.
+Sätt en gräns med marginal under Settings, Billing.
 
 ## Köra lokalt
 

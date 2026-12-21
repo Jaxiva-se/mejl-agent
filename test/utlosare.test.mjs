@@ -48,17 +48,25 @@ test("larmet säger läget och länken, inget mer", async () => {
   assert.match(raw, /actions\/runs\/1/);
 });
 
-test("vakten larmar bara när utlösaren inte har startat något på ett dygn", async () => {
-  const { watch } = await import("../vakt.mjs");
-  const env = { GITHUB_REPOSITORY: "a/b", GITHUB_TOKEN: "t" };
+test("vakten larmar när de senaste körningarna saknas eller har misslyckats", async () => {
+  const { expectedSlots, watch } = await import("../vakt.mjs");
+  const env = { GITHUB_REPOSITORY: "a/b", GITHUB_TOKEN: "t", MEJL_TIMMAR: "9-17" };
+  const now = new Date("2026-12-09T10:37:00Z");
+  // 11:37 in Sweden: the run at 11:13 is still allowed to be going, so 10:13 and 09:13.
+  assert.deepEqual(expectedSlots(now).map((d) => d.toISOString()), ["2026-12-09T09:13:00.000Z", "2026-12-09T08:13:00.000Z"]);
   let asked = "";
   const sent = [];
   const send = async (o) => sent.push(o);
-  const fetchFor = (n) => async (url) => ((asked = url), { ok: true, json: async () => ({ total_count: n }) });
-  assert.deepEqual(await watch({ env, now: new Date("2026-12-09T10:37:00Z"), fetchImpl: fetchFor(9), send, log: () => {} }), { ok: true, n: 9 });
-  assert.match(asked, /event=workflow_dispatch&created=%3E%3D2026-12-08T08:37:00.000Z/);
+  const fetchFor = (runs) => async (url) => ((asked = url), { ok: true, json: async () => ({ workflow_runs: runs }) });
+  const look = (runs) => watch({ env, now, fetchImpl: fetchFor(runs), send, log: () => {} });
+  const failed = { status: "completed", conclusion: "failure" };
+  assert.deepEqual(await look([failed, { status: "completed", conclusion: "success" }]), { ok: true, startade: 2, lyckade: 1 });
+  assert.match(asked, /event=workflow_dispatch&created=%3E%3D2026-12-09T08:08:00.000Z/);
   assert.equal(sent.length, 0);
-  assert.deepEqual(await watch({ env, now: new Date("2026-12-09T10:37:00Z"), fetchImpl: fetchFor(0), send, log: () => {} }), { ok: false, n: 0 });
+  assert.deepEqual(await look([]), { ok: false, startade: 0, lyckade: 0 });
   assert.match(sent[0].amne, /utlösaren har slutat/);
   assert.match(sent[0].rader.join("\n"), /GITHUB_TOKEN i Cloudflare/);
+  assert.deepEqual(await look([failed, failed]), { ok: false, startade: 2, lyckade: 0 });
+  assert.match(sent[1].amne, /har misslyckats/);
+  assert.match(sent[1].rader.join("\n"), /Några mejl, eller alla, kan sakna utkast/);
 });

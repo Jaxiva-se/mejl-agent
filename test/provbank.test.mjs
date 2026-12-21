@@ -4,7 +4,7 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { open, saveMail } from "../lib/db.js";
-import { bench, benchText, patternsOnly } from "../provbank.mjs";
+import { bench, benchText, patternsOnly, rejudge } from "../provbank.mjs";
 import { patterns } from "../lib/bedomning.js";
 import { reportText } from "../lib/rapport.js";
 
@@ -16,11 +16,13 @@ function fakeAi(answer) {
   };
 }
 
+const NOW = new Date("2025-06-01T00:00:00Z");
+
 const mail = (id, riktning, datum, text, svarPa = "") => ({ messageId: id, svarPa, riktning, mapp: riktning === "in" ? "INBOX" : "Sent", uid: 1, fran: "x", till: "y", amne: "Byte av kurs", datum, text });
 
 test("provbänken visar aldrig frågans eget svar eller senare svar, och sparar resultatet", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "provbank-"));
-  const env = { MEJL_DB: path.join(dir, "a.sqlite"), MEJL_KUNSKAP: dir, MEJL_REGLER: path.join(dir, "r.md"), MEJL_MALLAR: dir, MEJL_KALLOR: path.join(dir, "k.txt") };
+  const env = { MEJL_DB: path.join(dir, "a.sqlite"), MEJL_KUNSKAP: dir, MEJL_REGLER: path.join(dir, "r.md"), MEJL_MALLAR: dir, MEJL_SORTERA_MODELL: "av", MEJL_KALLOR: path.join(dir, "k.txt") };
   await writeFile(path.join(dir, "v.md"), "# Exempelbolaget\n");
   const db = await open(env);
   await saveMail(db, [
@@ -36,7 +38,7 @@ test("provbänken visar aldrig frågans eget svar eller senare svar, och sparar 
       : { atgard: "utkast", kategori: "byte av kurs", svar: "Hej! Ja, du kan byta kurs i mån av plats. Vänliga hälsningar", skal: "Tidigare svar." },
   );
   const lines = [];
-  const s = await bench({ env, ai, antal: 10, log: (l) => lines.push(l) });
+  const s = await bench({ env, ai, antal: 10, now: NOW, log: (l) => lines.push(l) });
   assert.equal(s.antal, 2);
   assert.deepEqual(s.bedomningar, { samma: 2 });
   const prompts = ai.calls.filter((c) => !c.output_config?.format?.schema?.properties?.bedomning).map((c) => JSON.stringify(c.messages));
@@ -59,7 +61,7 @@ test("provbänken visar aldrig frågans eget svar eller senare svar, och sparar 
 test("provbänkens text jämför med förra gången", () => {
   const t = benchText({ antal: 4, medel: 61, grader: { "ändrat": 3, "missat svar": 1 }, bedomningar: { samma: 2, delvis: 1, missat: 1 }, kostnad: 0.5, fel: 0 }, { medel: 55, antal: 4, bedomningar: { samma: 1, annat: 2, missat: 1 } });
   assert.match(t, /- samma: 2 \(50 %\)/);
-  assert.match(t, /Förra gången: samma 1, delvis 0, annat 2, missat 1/);
+  assert.match(t, /Förra gången: samma 1, frågar 0, delvis 0, annat 2, missat 1/);
   assert.match(t, /61 % \(förra gången 55 % på 4 frågor\)/);
   assert.match(t, /- ändrat: 3 \(75 %\)/);
   assert.match(t, /0,50 dollar/);
@@ -82,7 +84,7 @@ test("en gammal provbank-tabell får de nya kolumnerna", async () => {
 
 test("mönstren i skälen: delvis och annat sammanfattas, maskerat, och syns i texten", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "provbank-monster-"));
-  const env = { MEJL_DB: path.join(dir, "a.sqlite"), MEJL_KUNSKAP: dir, MEJL_REGLER: path.join(dir, "r.md"), MEJL_MALLAR: dir, MEJL_KALLOR: path.join(dir, "k.txt"), MEJL_BEDOM_MODELL: "claude-opus-5-5" };
+  const env = { MEJL_DB: path.join(dir, "a.sqlite"), MEJL_KUNSKAP: dir, MEJL_REGLER: path.join(dir, "r.md"), MEJL_MALLAR: dir, MEJL_SORTERA_MODELL: "av", MEJL_KALLOR: path.join(dir, "k.txt"), MEJL_BEDOM_MODELL: "claude-opus-5-5" };
   await writeFile(path.join(dir, "v.md"), "# Exempelbolaget\n");
   const db = await open(env);
   await saveMail(db, [
@@ -99,7 +101,7 @@ test("mönstren i skälen: delvis och annat sammanfattas, maskerat, och syns i t
     return { atgard: "utkast", kategori: "byte av kurs", svar: "Hej! Ja, du kan byta.", skal: "x" };
   });
   const lines = [];
-  const s = await bench({ env, ai, antal: 10, log: (l) => lines.push(l) });
+  const s = await bench({ env, ai, antal: 10, now: NOW, log: (l) => lines.push(l) });
   assert.equal(s.monster.length, 1);
   const call = ai.calls.find((c) => c.output_config?.format?.schema?.properties?.monster);
   assert.equal(call.model, "claude-opus-5-5");
@@ -128,4 +130,77 @@ test("veckorapporten tar med provbänken och dess mönster", () => {
   assert.match(t, /- Delvis: 29 \(58 %\)/);
   assert.match(t, /1\. Bokningar finns bara i bokningssystemet \(9, finns i ett annat system\)/);
   assert.doesNotMatch(reportText(stats, null, { vecka: 50 }), /PROVBÄNKEN/);
+});
+
+test("samma frågor varje gång, jämförelse fråga för fråga, sorteringen först, och ny bedömning", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "provbank-urval-"));
+  const env = { MEJL_DB: path.join(dir, "a.sqlite"), MEJL_KUNSKAP: dir, MEJL_REGLER: path.join(dir, "r.md"), MEJL_MALLAR: dir, MEJL_KALLOR: path.join(dir, "k.txt") };
+  const pair = (n, year = 2025) => [
+    mail(`q${n}`, "in", `${year}-03-0${n}T10:00:00Z`, `Fråga nummer ${n}: hur gör jag för att byta kurs hos er i vår?`),
+    mail(`a${n}`, "ut", `${year}-03-0${n}T12:00:00Z`, "Hej! Byte går bra i mån av plats. Vänliga hälsningar", `q${n}`),
+  ];
+  const save = async (...mails) => { const db = await open(env); await saveMail(db, mails.flat()); await db.close(); };
+  await save(pair(1), pair(2), pair(3), pair(9, 2019));
+  let verdict = "delvis";
+  const ai = fakeAi((req) => {
+    const props = req.output_config.format.schema.properties;
+    const text = JSON.stringify(req.messages);
+    if (props.svar_behovs) return { svar_behovs: !/nummer 3/.test(text), kategori: "byte", skal: "Inget svar väntas.", kansligt: false };
+    if (props.monster) return { monster: [] };
+    if (props.bedomning) return { bedomning: verdict, skal: "x" };
+    return { atgard: "utkast", kategori: "byte", svar: "Hej! Byte går bra.", skal: "x" };
+  });
+  const run = (day) => bench({ env, ai, antal: 3, now: new Date(`2025-06-0${day}T00:00:00Z`), log: () => {} });
+  const first = await run(1);
+  assert.deepEqual(first.bedomningar, { delvis: 2, missat: 1 }, "frågan från 2019 är för gammal");
+  assert.equal(first.sorterade, 1);
+  assert.equal(first.jamfort, null);
+
+  // New mail in the archive does not change which questions are asked.
+  await save(pair(4), pair(5), pair(6));
+  verdict = "fraga";
+  const second = await run(2);
+  assert.deepEqual(second.jamfort, { gemensamma: 3, battre: 2, samre: 0 });
+
+  // The saved drafts judged again, with no new drafts.
+  verdict = "samma";
+  const before = ai.calls.filter((c) => c.output_config.format.schema.properties.atgard).length;
+  const again = await rejudge({ env, ai, log: () => {} });
+  assert.deepEqual(again.bedomningar, { samma: 2, missat: 1 });
+  assert.equal(ai.calls.filter((c) => c.output_config.format.schema.properties.atgard).length, before);
+  const db = await open(env);
+  const [skipped] = await db.query("SELECT bedomning_skal FROM provbank WHERE atgard = 'hoppa_over' LIMIT 1");
+  await db.close();
+  assert.match(skipped.bedomning_skal, /^Stoppad av sorteringen/);
+});
+
+test("nytt urval tar andra frågor, och utan bedömning räknas inget som missat", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "provbank-nytt-"));
+  const env = { MEJL_DB: path.join(dir, "a.sqlite"), MEJL_KUNSKAP: dir, MEJL_REGLER: path.join(dir, "r.md"), MEJL_MALLAR: dir, MEJL_BEDOM_MODELL: "av", MEJL_KALLOR: path.join(dir, "k.txt") };
+  const db = await open(env);
+  await saveMail(db, Array.from({ length: 12 }, (_, i) => [
+    mail(`<n${i}>`, "in", "2025-01-10T10:00:00Z", `Hej, kan jag byta kurs från salsa till bachata, grupp ${i}?`),
+    mail(`<s${i}>`, "ut", "2025-01-11T10:00:00Z", "Hej! Ja, du kan byta kurs i mån av plats.", `<n${i}>`),
+  ]).flat());
+  await db.close();
+  const ai = fakeAi((req) => (req.output_config.format.schema.properties.svar_behovs ? { svar_behovs: false, kategori: "x", skal: "x" } : {}));
+  const lines = [];
+  const ids = async (o) => {
+    const { korning } = await bench({ env, ai, antal: 5, log: (l) => lines.push(l), ...o });
+    const d = await open(env);
+    const rows = await d.query("SELECT message_id FROM provbank WHERE korning = ?", [korning]);
+    await d.close();
+    return new Set(rows.map((r) => r.message_id));
+  };
+  const first = await ids({ now: NOW });
+  const second = await ids({ now: new Date(NOW.getTime() + 1000), nytt: true });
+  assert.equal(second.size, 5);
+  assert.ok([...second].every((id) => !first.has(id)));
+  // More than the rest of the archive: the old ones fill up.
+  assert.equal((await ids({ now: new Date(NOW.getTime() + 2000), nytt: true, antal: 10 })).size, 10);
+  assert.doesNotMatch(lines.join("\n"), /Säger utkastet samma sak/);
+  assert.match(lines.join("\n"), /stoppades 5 redan av sorteringen/);
+  // The judge is turned on afterwards: the skipped ones count as missed.
+  const nu = await rejudge({ env: { ...env, MEJL_BEDOM_MODELL: "claude-x" }, ai, log: () => {} });
+  assert.deepEqual(nu.bedomningar, { missat: 10 });
 });

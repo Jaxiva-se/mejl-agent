@@ -119,3 +119,22 @@ test("byts modellen för innebörd tas de gamla vektorerna bort", async () => {
   assert.equal((await db.query(`SELECT COUNT(*) AS n FROM vektor`))[0].n, 0);
   await db.close();
 });
+
+test("ett svar som inte följer formatet provas en gång till, sedan ett begripligt fel", async () => {
+  const { askJson } = await import("../lib/claude.js");
+  const make = (stops) => { let n = 0; return { get n() { return n; }, beta: { messages: { create: async () => ({ stop_reason: stops[n++], content: [{ type: "text", text: '{"a":1}' }] }) } } }; };
+  const ask = (client) => askJson(client, { model: "claude-sonnet-5-6", system: "s", content: "c", schema: {} });
+  assert.deepEqual(await ask(make(["schema_enforcement_failed", "end_turn"])), { a: 1 });
+  const bad = make(["schema_enforcement_failed", "schema_enforcement_failed"]);
+  await assert.rejects(ask(bad), /följde inte formatet/);
+  assert.equal(bad.n, 2);
+});
+
+test("ingen kontakt med OpenAI eller Mistral är ett avbrott, inte mejlets fel", async () => {
+  const { serviceFault } = await import("../kor.mjs");
+  const { chatCompatible } = await import("../lib/ai.js");
+  let n = 0;
+  const ai = chatCompatible({ name: "mistral", url: "http://x", key: "k", retries: 0, fetchImpl: async () => { n++; throw new TypeError("fetch failed"); } });
+  await assert.rejects(ai.models.retrieve("m"), (e) => serviceFault(e) === "avbrott" && /ingen kontakt/.test(e.message));
+  assert.equal(n, 1);
+});

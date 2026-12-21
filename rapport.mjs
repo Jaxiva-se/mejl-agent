@@ -16,6 +16,7 @@ import { getState, open, saveUsage, setState } from "./lib/db.js";
 import { connect } from "./lib/imap.js";
 import { takeUsage } from "./lib/claude.js";
 import { makeAi, models } from "./lib/ai.js";
+import { businessName } from "./lib/kunskap.js";
 import { collect, composeReport, isoWeek, reportText, summarize } from "./lib/rapport.js";
 
 const RULES = path.join(path.dirname(fileURLToPath(import.meta.url)), "regler.md");
@@ -28,17 +29,19 @@ export async function report({ env = process.env, ai, now = new Date(), log = co
     let summary;
     if (stats.lardomar.length) {
       const regler = await readFile(env.MEJL_REGLER || RULES, "utf8").catch(() => "");
-      summary = await summarize({ client: ai ?? makeAi(env), model, lardomar: stats.lardomar, regler });
+      summary = await summarize({ client: ai ?? makeAi(env), model, lardomar: stats.lardomar, regler, namn: await businessName(env) });
     }
     const vecka = isoWeek(now);
     // Rules added from replies since the last report: each is listed once.
     const tillagda = JSON.parse((await getState(db, "regler:tillagda")) || "[]");
-    const nyaRegler = tillagda.filter((r) => !r.rapporterad).map((r) => r.regel);
+    const nya = tillagda.filter((r) => !r.rapporterad);
+    const nyaRegler = nya.filter((r) => r.kalla !== "svar").map((r) => r.regel);
+    const nyaSvar = nya.filter((r) => r.kalla === "svar").map((r) => r.regel);
     // The test bench, once: only a run that came after the last report.
     const forraRapport = (await getState(db, "rapport:senast")) || "";
     const senaste = JSON.parse((await getState(db, "provbank:senaste")) || "null");
     const provbank = senaste?.korning && senaste.korning > forraRapport ? senaste : null;
-    const text = reportText(stats, summary, { vecka, nyaRegler, provbank });
+    const text = reportText(stats, summary, { vecka, nyaRegler, nyaSvar, provbank });
     const brevlada = env.MEJL_IMAP_USER;
     // The id lets the run recognise a reply to this report in the sent folder.
     const messageId = `rapport-${vecka}-${now.getTime()}@mejlagenten`;
@@ -52,7 +55,7 @@ export async function report({ env = process.env, ai, now = new Date(), log = co
       await client.logout().catch(() => {});
     }
     await setState(db, "rapport:senast", now.toISOString());
-    if (nyaRegler.length) await setState(db, "regler:tillagda", JSON.stringify(tillagda.map((r) => ({ ...r, rapporterad: true }))));
+    if (nya.length) await setState(db, "regler:tillagda", JSON.stringify(tillagda.map((r) => ({ ...r, rapporterad: true }))));
     // The text is kept for the reminder: counts, lessons and proposals, no names or content.
     await setState(db, `rapport:${messageId}`, JSON.stringify({ vecka, forslag: summary?.forslag ?? [], besvarad: false, skapad: now.toISOString(), text }));
     await setState(db, "rapport:senaste", messageId);
@@ -71,6 +74,37 @@ const DAYS = { mån: 1, tis: 2, ons: 3, tor: 4, fre: 5, lör: 6, sön: 7 };
 export function swedishTime(now) {
   const parts = Object.fromEntries(new Intl.DateTimeFormat("sv-SE", { weekday: "short", hour: "2-digit", hourCycle: "h23", timeZone: "Europe/Stockholm" }).formatToParts(now).map((p) => [p.type, p.value]));
   return { dag: DAYS[parts.weekday.replace(".", "")], timme: Number(parts.hour) };
+}
+
+/** The date in Sweden, as 2026-12-21. */
+const swedishDate = (d) => new Date(d).toLocaleDateString("sv-SE", { timeZone: "Europe/Stockholm" });
+
+/** Whether this week's report has been made. False also when none was ever made. */
+export async function reportDone(db, now = new Date()) {
+  const senast = await getState(db, "rapport:senast");
+  if (!senast) return false;
+  const monday = swedishDate(now.getTime() - (swedishTime(now).dag - 1) * 86_400_000);
+  return swedishDate(senast) >= monday;
+}
+
+/**
+  Whether the weekly report has been missed: it has been made before, but not this week, and it
+  is past ten on Monday (its own schedule is earlier). Then the ordinary run makes it.
+*/
+export async function reportDue(db, now = new Date()) {
+  if (!(await getState(db, "rapport:senast"))) return false;
+  const { dag, timme } = swedishTime(now);
+  return (dag > 1 || timme >= 10) && !(await reportDone(db, now));
+}
+
+/** The scheduled report, unless an ordinary run already made this week's. */
+async function scheduled() {
+  if (process.env.GITHUB_EVENT_NAME === "schedule") {
+    const db = await open(process.env);
+    const done = await reportDone(db).finally(() => db.close());
+    if (done) return console.log("Veckans rapport ligger redan i inkorgen.");
+  }
+  await report();
 }
 
 /**
@@ -99,7 +133,7 @@ export async function remind({ db, env = process.env, now = new Date(), log = co
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  report().catch((e) => {
+  scheduled().catch((e) => {
     console.error(`Rapporten stannade: ${e.message}`);
     process.exit(1);
   });

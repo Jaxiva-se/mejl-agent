@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { grad, lardom, likhet, words } from "../lib/larande.js";
+import { grad, lardom, likhet, utanSignatur, words } from "../lib/larande.js";
 
 test("likheten räknas på ord i ordning, utan frågemarkeringar", () => {
   assert.deepEqual(words("Hej Kim! [[FRÅGA: pris?]] Det går bra."), ["hej", "kim", "det", "går", "bra"]);
@@ -58,7 +58,7 @@ test("rapporten visar träffsäkerhet med veckorna innan, och kostnad", async ()
   const { reportText } = await import("../lib/rapport.js");
   const text = reportText({ utkast: 10, hoppade: 2, fel: 0, kategorier: [], grader: [], lardomar: [], traff: [{ bra: 6, alla: 10 }, { bra: 4, alla: 10 }, { bra: 0, alla: 0 }, { bra: 1, alla: 4 }], forbrukning: { "claude-sonnet-5-5": { anrop: 12 }, "claude-haiku-5-5": { anrop: 14 } }, kostnad: { dollar: 0.42, unknown: [] } }, undefined, { vecka: 50 });
   assert.match(text, /TRÄFFSÄKERHET\n- 60 % av utkasten skickades nästan som de var \(6 av 10 som jämförts\)\n- Veckorna innan, senaste först: 40 %, 25 %/);
-  assert.match(text, /KOSTNAD\n- Uppskattat 0,42 dollar för 26 anrop till Claude/);
+  assert.match(text, /KOSTNAD\n- Uppskattat 0,42 dollar för 26 anrop till AI-tjänsten/);
 });
 
 test("brevlådorna: standard utan mappar, annars en per mapp med eget prefix", async () => {
@@ -79,4 +79,17 @@ test("brevlådorna: standard utan mappar, annars en per mapp med eget prefix", a
   assert.equal((await mailboxes({ root, only: "vilande" }))[0].namn, "vilande", "en vilande kan köras för hand");
   await writeFile(path.join(root, "brevlador", "udc", "brevlada.json"), JSON.stringify({ prefix: "udc-1" }));
   await assert.rejects(mailboxes({ root }), /prefix ska vara VERSALER/);
+});
+
+test("signaturen sist i svaret räknas inte som en ändring", () => {
+  const sig = "Maria\nExempelbolaget | 08-123 456 78";
+  assert.equal(utanSignatur("Hej!\n\nJa, det går bra.\n\nMaria\nExempelbolaget  |\n08-123 456 78\n", sig), "Hej!\n\nJa, det går bra.");
+  assert.equal(utanSignatur("Maria Exempelbolaget 08-123 456 78 är vår kontakt.", sig), "Maria Exempelbolaget 08-123 456 78 är vår kontakt.");
+  assert.equal(utanSignatur("Hej", ""), "Hej");
+});
+
+test("rapporten visar svar som agenten har sparat", async () => {
+  const { reportText } = await import("../lib/rapport.js");
+  const t = reportText({ utkast: 1, hoppade: 0, fel: 0, grader: [], traff: [], forbrukning: {}, kategorier: [], lardomar: [] }, null, { vecka: 1, nyaSvar: ["Presentkort gäller i två år."] });
+  assert.match(t, /SVAR SOM AGENTEN HAR SPARAT\n.+\n- Presentkort gäller i två år\./);
 });

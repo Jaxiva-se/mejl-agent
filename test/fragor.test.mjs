@@ -73,3 +73,16 @@ test("kundens nummer känns igen med +46 och med 0, och avsändaren och namnet r
   assert.deepEqual(namnIHalsning("Hej Dan :)"), ["dan"]);
   assert.deepEqual(namnIHalsning("Tack för ditt mejl, Dan"), []);
 });
+
+test("en fråga som slutar med en maskerad uppgift läses hel", () => {
+  assert.deepEqual(lagg("Hej,\n\n[[FRÅGA: ska kunden ringa [telefon]]]\n\nHälsningar").fragor, ["ska kunden ringa [telefon]"]);
+  assert.deepEqual(lagg("A [[FRÅGA: ett?]] och [[FRÅGA: två [namn] tre?]]").fragor, ["ett?", "två [namn] tre?"]);
+});
+
+test("svaren på frågorna bedöms mot reglerna och dagens datum", async () => {
+  let asked;
+  const client = { beta: { messages: { async create(req) { asked = req; return { stop_reason: "end_turn", content: [{ type: "text", text: '{"svar":[]}' }] }; } } } };
+  await svarPaFragor({ client, model: "m", fragor: ["När släpps drop-in?"], utkast: "u", skickat: "s", regler: "- Drop-in släpps vid terminsstart.", now: new Date("2026-12-21T10:00:00Z") });
+  assert.match(asked.messages[0].content, /Dagens datum: 2026-12-21[\s\S]*<regler>\n- Drop-in släpps/);
+  assert.match(JSON.stringify(asked.system), /bestämt|visst datum/);
+});

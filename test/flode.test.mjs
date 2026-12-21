@@ -1,129 +1,11 @@
-/*
-  Hela flödet mot en riktig IMAP-server i minnet (hoodiecrow), en SQLite-fil och en påhittad
-  modell: import av historiken, första körningen, nya mejl, utkast i tråden och omkörning.
-  Mapparna ligger under "INBOX." som hos cPanel (Oderland).
-*/
+/* Hela flödet: körningen, utkasten i tråden och omkörning. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { ImapFlow } from "imapflow";
-import { CITAT, open, similarAnswered } from "../lib/db.js";
-import { connect, ensureFolder, findFolder, readFolder } from "../lib/imap.js";
-import { parseMail } from "../lib/text.js";
-import { importAll, listFolders } from "../importera.mjs";
-import { run, summary } from "../kor.mjs";
-
-const hoodiecrow = createRequire(import.meta.url)("hoodiecrow-imap");
-
-const msg = (headers, body) => ({ raw: `${headers.join("\r\n")}\r\n\r\n${body}` });
-const storage = () => ({
-  INBOX: {
-    messages: [
-      msg(["From: Anna Berg <anna@example.com>", "To: info@exempel.se", "Subject: Byta kurs", "Message-ID: <q1@example.com>", "Date: Mon, 5 Oct 2026 09:00:00 +0200"], "Hej! Kan jag byta från balett till salsa mitt i terminen?"),
-      msg(["From: Bo Ek <bo@example.com>", "To: info@exempel.se", "Subject: Parkering", "Message-ID: <q2@example.com>", "Date: Tue, 6 Oct 2026 09:00:00 +0200"], "Finns det parkering vid Storgatan?"),
-      msg(["From: Cia Dal <cia@example.com>", "To: info@exempel.se", "Subject: Obesvarat", "Message-ID: <q3@example.com>", "Date: Wed, 7 Oct 2026 09:00:00 +0200"], "Har ni salsa för seniorer?"),
-    ],
-  },
-  "INBOX.": {
-    separator: ".",
-    folders: {
-      Sent: {
-        messages: [
-          msg(["From: info@exempel.se", "To: anna@example.com", "Subject: Re: Byta kurs", "Message-ID: <s1@exempel.se>", "In-Reply-To: <q1@example.com>", "Date: Mon, 5 Oct 2026 11:00:00 +0200"], "Hej Anna,\n\nDet går bra att byta kurs i mån av plats. Svara med vilken kurs du vill gå.\n\nVänliga hälsningar\nExempelbolaget\n\nDen 5 okt. 2026 kl. 09:00 skrev Anna Berg <anna@example.com>:\n> Hej! Kan jag byta"),
-          msg(["From: info@exempel.se", "To: bo@example.com", "Subject: Re: Parkering", "Message-ID: <s2@exempel.se>", "References: <q2@example.com>", "Date: Tue, 6 Oct 2026 11:00:00 +0200"], "Hej Bo,\n\nDet finns parkeringshus i närheten.\n\nVänliga hälsningar\nExempelbolaget"),
-        ],
-      },
-      Drafts: {},
-    },
-  },
-});
-
-async function setup(t, store = storage()) {
-  const server = hoodiecrow({ plugins: ["UIDPLUS", "NAMESPACE", "ID"], storage: store });
-  await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
-  const dir = await mkdtemp(path.join(tmpdir(), "mejl-agent-"));
-  await mkdir(path.join(dir, "kunskap"));
-  await writeFile(path.join(dir, "kunskap", "verksamhet.md"), "# Exempelbolaget\nVi har kurser i dans.");
-  await writeFile(path.join(dir, "regler.md"), "## Ton\n- Hälsa med Hej.");
-  const env = { MEJL_IMAP_HOST: "127.0.0.1", MEJL_IMAP_PORT: String(server.server.address().port), MEJL_IMAP_USER: "testuser", MEJL_IMAP_PASSWORD: "testpass", MEJL_FRAN: "info@exempel.se", MEJL_EGNA: "info@exempel.se", MEJL_DB: path.join(dir, "test.sqlite"), MEJL_KUNSKAP: path.join(dir, "kunskap"), MEJL_REGLER: path.join(dir, "regler.md"), MEJL_MALLAR: path.join(dir, "mallar"), MEJL_SORTERA_MODELL: "av" };
-  const client = new ImapFlow({ host: env.MEJL_IMAP_HOST, port: Number(env.MEJL_IMAP_PORT), secure: false, auth: { user: "testuser", pass: "testpass" }, logger: false });
-  await client.connect();
-  t.after(async () => {
-    await client.logout().catch(() => {});
-    await new Promise((ok) => server.close(ok));
-    await rm(dir, { recursive: true, force: true });
-  });
-  return { env, client };
-}
-
-/** Which form a request asks for: a lesson or a draft. */
-const kind = (req) => {
-  const p = req.output_config?.format?.schema?.properties ?? {};
-  return p.lardom ? "lardom" : p.svar?.type === "array" ? "fragor" : "svar";
-};
-
-/** A stand-in for Claude that records what it was asked and answers with JSON, as structured outputs do. */
-function fakeAi(answer) {
-  const calls = [];
-  return {
-    calls,
-    beta: {
-      messages: {
-        async create(req) {
-          calls.push(req);
-          const out = typeof answer === "function" ? answer(req) : answer;
-          return { stop_reason: "end_turn", content: [{ type: "thinking", thinking: "" }, { type: "text", text: JSON.stringify(out) }] };
-        },
-      },
-    },
-  };
-}
-
-const drafts = async (client, folder = "INBOX.Drafts") => {
-  const out = [];
-  const lock = await client.getMailboxLock(folder);
-  try {
-    // The folder may already be selected on this connection: ask the server what has arrived since.
-    await client.noop();
-    if (client.mailbox.exists) for await (const m of client.fetch("1:*", { source: true, flags: true })) out.push({ flags: m.flags, mail: await parseMail(m.source, { mapp: folder, uid: m.uid, riktning: "ut" }), raw: m.source.toString() });
-  } finally {
-    lock.release();
-  }
-  return out;
-};
-
-test("importen läser inkorg och skickat, och parar ihop fråga och svar", async (t) => {
-  const { env } = await setup(t);
-  const log = [];
-  const result = await importAll({ env, log: (l) => log.push(l) });
-  assert.deepEqual(result, { in: { lasta: 3, olasbara: 0 }, ut: { lasta: 2, olasbara: 0 }, besvarade: 2, franCitat: 0 });
-  assert.ok(!log.join("\n").includes("@"), "loggen får inte innehålla adresser");
-
-  // Running it again fetches nothing: what is archived is skipped.
-  const again = [];
-  assert.deepEqual(await importAll({ env, log: (l) => again.push(l) }), { in: { lasta: 0, olasbara: 0 }, ut: { lasta: 0, olasbara: 0 }, besvarade: 2, franCitat: 0 });
-  assert.equal(again[0], "Inkorgen: 0 mejl lästa, 3 fanns redan");
-
-  // If the server renumbers the folder, everything is read again, and nothing is stored twice.
-  const db0 = await open(env);
-  await db0.query("UPDATE lage SET varde = 'annan' WHERE nyckel = 'import:INBOX'");
-  await db0.close();
-  assert.equal((await importAll({ env, log: () => {} })).in.lasta, 3);
-  const db = await open(env);
-  t.after(() => db.close());
-  assert.equal((await db.query("SELECT COUNT(*) AS n FROM mejl"))[0].n, 5);
-  assert.equal((await db.query("SELECT COUNT(*) AS n FROM mejl_fts"))[0].n, 5);
-
-  const hits = await similarAnswered(db, '"byta" OR "kurs" OR "salsa"');
-  assert.equal(hits.length, 1, "bara frågor som fått svar, inte den obesvarade om salsa");
-  assert.equal(hits[0].amne, "Byta kurs");
-  assert.match(hits[0].svar, /^Hej Anna,\n\nDet går bra att byta kurs/);
-  assert.doesNotMatch(hits[0].svar, /skrev Anna Berg/, "det citerade ska vara borta");
-  assert.deepEqual(await similarAnswered(db, ""), []);
-});
+import { open } from "../lib/db.js";
+import { ensureFolder, findFolder } from "../lib/imap.js";
+import { importAll } from "../importera.mjs";
+import { run, serviceFault, summary } from "../kor.mjs";
+import { drafts, fakeAi, setup } from "./hjalp.mjs";
 
 test("körningen: börjar från nu, skriver utkast i tråden och gör inget två gånger", async (t) => {
   const { env, client } = await setup(t);
@@ -156,7 +38,7 @@ test("körningen: börjar från nu, skriver utkast i tråden och gör inget två
   assert.equal(req.output_config.format.type, "json_schema");
   assert.deepEqual(req.output_config.format.schema.required, ["atgard", "kategori", "svar", "skal"]);
   assert.equal(req.fallbacks, "default");
-  assert.match(req.messages[0].content, /Vi svarade:\nHej Anna,\n\nDet går bra att byta kurs/);
+  assert.match(req.messages[0].content, /Vi svarade:\nHej \[namn\],\n\nDet går bra att byta kurs/);
   assert.match(req.messages[0].content, /<mejl>\nFrån: Dan Fors\nÄmne: Byta kurs\?/);
   assert.match(req.system[1].text, /# Exempelbolaget/);
   assert.deepEqual(req.system[1].cache_control, { type: "ephemeral" });
@@ -219,11 +101,10 @@ test("körningen: fel i ett mejl stoppar inte nästa, modellen kan avstå, och e
   assert.match(log[0], /^Mejl med UID \d+ gick inte att behandla: överbelastad$/);
 
   stats = await run({ env, ai, log: () => {} });
-  assert.deepEqual({ nya: stats.nya, utkast: stats.utkast, hoppade: stats.hoppade }, { nya: 1, utkast: 0, hoppade: 1 });
+  assert.deepEqual({ nya: stats.nya, utkast: stats.utkast, hoppade: stats.hoppade }, { nya: 2, utkast: 1, hoppade: 1 }, "mejlet med felet provas igen");
 
   const made = await drafts(client, "INBOX.Agentutkast");
-  assert.equal(made.length, 1);
-  assert.equal(made[0].mail.svarPa, "e2@example.com");
+  assert.deepEqual(made.map((m) => m.mail.svarPa), ["e2@example.com", "e1@example.com"]);
   assert.equal((await drafts(client)).length, 0, "den vanliga utkastmappen är orörd");
   assert.equal(await ensureFolder(client, "Agentutkast"), "INBOX.Agentutkast");
   assert.equal(await findFolder(client, "\\Sent"), "INBOX.Sent");
@@ -232,8 +113,8 @@ test("körningen: fel i ett mejl stoppar inte nästa, modellen kan avstå, och e
   t.after(() => db.close());
   const rows = await db.query("SELECT message_id, atgard FROM utkast ORDER BY id");
   assert.deepEqual(rows.map((r) => ({ ...r })), [
-    { message_id: "e1@example.com", atgard: "fel" },
     { message_id: "e2@example.com", atgard: "utkast" },
+    { message_id: "e1@example.com", atgard: "utkast" },
     { message_id: "e3@example.com", atgard: "hoppa_over" },
   ]);
 });
@@ -262,175 +143,6 @@ test("D1: frågor går som batch över REST, och fel blir begripliga", async () 
   await assert.rejects(open({ MEJL_D1_DATABASE_ID: "x" }), /CLOUDFLARE_ACCOUNT_ID saknas/);
 });
 
-test("lärandet: skickade svar läses in och jämförs med utkasten", async (t) => {
-  const { env, client } = await setup(t);
-  await importAll({ env, log: () => {} });
-  await run({ env, ai: fakeAi({}), log: () => {} });
-
-  await client.append("INBOX", "From: Gus <gus@example.com>\r\nSubject: Parkering\r\nMessage-ID: <l1@example.com>\r\n\r\nFinns det parkering?\r\n");
-  await client.append("INBOX", "From: Hel <hel@example.com>\r\nSubject: Pengar tillbaka\r\nMessage-ID: <l2@example.com>\r\n\r\nKan jag få pengarna tillbaka för kursen?\r\n");
-  await client.append("INBOX", "From: Ida <ida@example.com>\r\nSubject: Tack\r\nMessage-ID: <l3@example.com>\r\n\r\nTack för senast, men när börjar vårterminen?\r\n");
-
-  const DRAFT_1 = "Hej Gus,\n\nDet finns ett parkeringshus i närheten av studion.\n\nVänliga hälsningar\nExempelbolaget";
-  const ai = fakeAi((req) => {
-    if (kind(req) === "lardom") return { typ: "regel", lardom: "Återbetalning ges bara före kursstart.", regelforslag: "Återbetalning ges bara före kursstart." };
-    if (kind(req) === "fragor") return { svar: [{ fraga: 1, regel: "Avbokning före kursstart ger full ersättning.", allmant: true }] };
-    const c = req.messages[0].content;
-    if (/Tack för senast/.test(c)) return { atgard: "hoppa_over", kategori: "tack", svar: "", skal: "Ett tack." };
-    if (/Pengar tillbaka/.test(c)) return { atgard: "utkast", kategori: "återbetalning", svar: "Hej Hel,\n\n[[FRÅGA: gäller återbetalning?]]\n\nVänliga hälsningar", skal: "Okänd regel." };
-    return { atgard: "utkast", kategori: "parkering", svar: DRAFT_1, skal: "Tidigare svar." };
-  });
-  let stats = await run({ env, ai, log: () => {} });
-  assert.deepEqual({ utkast: stats.utkast, hoppade: stats.hoppade, skickade: stats.skickade }, { utkast: 2, hoppade: 1, skickade: 0 });
-
-  // The office answers all three: the first draft almost as it was, the second rewritten, and the skipped one.
-  const sent = (to, id, replyTo, body) => client.append("INBOX.Sent", `From: info@exempel.se\r\nTo: ${to}\r\nSubject: Re\r\nMessage-ID: <${id}>\r\nIn-Reply-To: <${replyTo}>\r\nDate: Tue, 24 Nov 2026 15:00:00 +0100\r\n\r\n${body}\r\n`);
-  await sent("gus@example.com", "u1@exempel.se", "l1@example.com", `${DRAFT_1.replace("ett parkeringshus", "parkeringshus")}\r\n\r\nDen 24 nov. 2026 skrev Gus:\r\n> Finns det parkering?`);
-  await sent("hel@example.com", "u2@exempel.se", "l2@example.com", "Hej Hel,\r\n\r\nPengarna betalas tillbaka om du avbokar innan kursen startat. Efter start går det inte.\r\n\r\nHälsningar\r\nKontoret");
-  await sent("ida@example.com", "u3@exempel.se", "l3@example.com", "Hej Ida! Vårterminen börjar i januari.");
-
-  const log = [];
-  const before = ai.calls.length;
-  stats = await run({ env, ai, log: (l) => log.push(l) });
-  assert.equal(stats.skickade, 3);
-  assert.equal(stats.jamforda, 3);
-  assert.deepEqual(stats.grader, { "skickat nästan som det var": 1, omskrivet: 1, "missat svar": 1 });
-  assert.equal(ai.calls.length - before, 3, "modellen frågas bara när svaret ändrats, och om svaren på utkastets frågor");
-  const asked = ai.calls.slice(before).map((r) => r.messages[0].content);
-  // First the answers to the draft's question, then the lesson.
-  assert.match(asked[0], /<fragor>\n1\. gäller återbetalning\?\n<\/fragor>/);
-  assert.match(asked[0], /<utkast>\nHej Hel,\n\n\nVänliga|<utkast>\nHej Hel,/);
-  assert.doesNotMatch(asked[0], /INNAN DU SKICKAR/, "rutan är inte en del av svaret till kunden");
-  assert.match(asked[1], /<utkast>\nHej Hel,/);
-  assert.match(asked[1], /<skickat>\nHej Hel,\n\nPengarna betalas tillbaka/);
-  assert.doesNotMatch(asked[1], /skrev Gus/);
-
-  // The general answer is kept in regler.md, under its own heading, and the next draft reads it.
-  assert.deepEqual(stats.nyaSvar, ["Avbokning före kursstart ger full ersättning."]);
-  const regler = await readFile(env.MEJL_REGLER, "utf8");
-  assert.match(regler, /## Svar på agentens frågor\n\n.+\n\n- Avbokning före kursstart ger full ersättning\.\n$/);
-  assert.match(summary(stats), /Sparade svar på agentens frågor:\n- Avbokning före kursstart ger full ersättning\./);
-
-  const db = await open(env);
-  t.after(() => db.close());
-  const rows = (await db.query("SELECT message_id, skickat_id, grad, typ, lardom, likhet FROM larande ORDER BY message_id")).map((r) => ({ ...r }));
-  assert.deepEqual(rows.map((r) => [r.message_id, r.skickat_id, r.grad, r.typ]), [
-    ["l1@example.com", "u1@exempel.se", "skickat nästan som det var", "inget"],
-    ["l2@example.com", "u2@exempel.se", "omskrivet", "regel"],
-    ["l3@example.com", "u3@exempel.se", "missat svar", "regel"],
-  ]);
-  assert.ok(rows[0].likhet >= 0.9);
-  assert.equal(rows[1].lardom, "Återbetalning ges bara före kursstart.");
-
-  // The new answer is now in the archive, so the next question about refunds finds it.
-  const [hit] = await similarAnswered(db, '"pengarna" OR "tillbaka"');
-  assert.equal(hit.amne, "Pengar tillbaka");
-  assert.match(hit.svar, /avbokar innan kursen startat/);
-
-  const printed = `${log.join("\n")}\n${summary(stats)}`;
-  assert.match(summary(stats), /Lärande: 3 skickade svar lästa, 3 jämförda med utkastet/);
-  for (const secret of ["Gus", "Hel", "pengar", "Återbetalning"]) assert.ok(!printed.includes(secret), `loggen innehåller "${secret}"`);
-
-  // Nothing new: nothing read, nothing compared twice.
-  stats = await run({ env, ai, log: () => {} });
-  assert.deepEqual({ skickade: stats.skickade, jamforda: stats.jamforda }, { skickade: 0, jamforda: 0 });
-  assert.equal(ai.calls.length - before, 3);
-});
-
-test("mappen hämtas i omgångar, i UID-ordning, och hoppar över det som redan finns", async (t) => {
-  const { client } = await setup(t);
-  const seen = [];
-  const info = await readFolder(client, "INBOX", { chunk: 2, skip: new Set([2]) }, async ({ uid }, p) => seen.push([uid, p.klara, p.totalt]));
-  assert.equal(info.antal, 2);
-  assert.deepEqual(seen, [[1, 2, 2], [3, 2, 2]]);
-  const all = [];
-  await readFolder(client, "INBOX", { chunk: 2 }, async ({ uid }, p) => all.push([uid, p.klara]));
-  assert.deepEqual(all, [[1, 2], [2, 2], [3, 3]]);
-});
-
-test("importen: frågor i andra mappar räknas, och raderade frågor tas ur citatet", async (t) => {
-  // Like a real mailbox: the inbox is almost empty, questions were moved to an archive folder
-  // or deleted, and the trash is not read.
-  const { env } = await setup(t, {
-    INBOX: { messages: [] },
-    "INBOX.": {
-      separator: ".",
-      folders: {
-        Arkiv: {
-          messages: [
-            msg(["From: Anna <anna@example.com>", "Subject: Byta kurs", "Message-ID: <a1@example.com>", "Date: Mon, 5 Oct 2026 09:00:00 +0200"], "Kan jag byta från balett till salsa?"),
-            // A copy of our own mail filed here counts as ours.
-            msg(["From: info@exempel.se", "To: x@example.com", "Subject: Info", "Message-ID: <own@exempel.se>", "Date: Mon, 5 Oct 2026 10:00:00 +0200"], "Hej, här kommer schemat."),
-          ],
-        },
-        Trash: {
-          messages: [msg(["From: Spam <s@example.com>", "Subject: Köp", "Message-ID: <t1@example.com>"], "Köp nu")],
-          folders: { Gammalt: { messages: [msg(["From: G <g@example.com>", "Subject: G", "Message-ID: <x5@example.com>"], "Gammalt")] } },
-        },
-        // Never read: listed in MEJL_UTESLUT (with what is inside it), deleted, private, inside the trash.
-        Loner: {
-          messages: [msg(["From: Lärare <l@example.com>", "Subject: Lön", "Message-ID: <x1@example.com>"], "Min lön")],
-          folders: { Gamla: { messages: [msg(["From: Lärare <l@example.com>", "Subject: Lön", "Message-ID: <x2@example.com>"], "Gammal lön")] } },
-        },
-        Raderat: { messages: [msg(["From: R <r@example.com>", "Subject: R", "Message-ID: <x3@example.com>"], "Raderat")] },
-        Privat: { messages: [msg(["From: P <p@example.com>", "Subject: P", "Message-ID: <x4@example.com>"], "Privat")] },
-        // An old sent folder from another mail program counts as ours.
-        "Sent Items": { messages: [msg(["From: Kontoret <kontor@exempel.se>", "To: dan@example.com", "Subject: Re: Parkering", "Message-ID: <s4@exempel.se>", "In-Reply-To: <p9@example.com>"], "Hej Dan,\n\nParkera på gatan.\n\nDen 1 okt. 2026 kl. 09:00 skrev Dan <dan@example.com>:\n> Var parkerar man?")] },
-        Sent: {
-          messages: [
-            msg(["From: info@exempel.se", "To: anna@example.com", "Subject: Re: Byta kurs", "Message-ID: <s1@exempel.se>", "In-Reply-To: <a1@example.com>", "Date: Mon, 5 Oct 2026 11:00:00 +0200"], "Hej Anna,\n\nDet går bra i mån av plats.\n\nDen 5 okt. 2026 kl. 09:00 skrev Anna <anna@example.com>:\n> Kan jag byta från balett till salsa?"),
-            msg(["From: info@exempel.se", "To: bo@example.com", "Subject: SV: Återbetalning", "Message-ID: <s2@exempel.se>", "In-Reply-To: <gone@example.com>", "Date: Tue, 6 Oct 2026 11:00:00 +0200"], "Hej Bo,\n\nPengarna betalas tillbaka före kursstart.\n\nFrån: Bo <bo@example.com>\nSkickat: den 6 oktober 2026 09:00\nTill: info@exempel.se\nÄmne: Återbetalning\n\nKan jag få pengarna tillbaka för vårens kurs?"),
-            msg(["From: info@exempel.se", "To: c@example.com", "Subject: Hej", "Message-ID: <s3@exempel.se>"], "Ett mejl vi skrev själva, utan citat."),
-          ],
-        },
-        Drafts: {},
-      },
-    },
-  });
-  env.MEJL_UTESLUT = "Loner, INBOX.Finns inte";
-  // The folder list reads no mail and needs no database.
-  const shown = [];
-  const rows = await listFolders({ env: { ...env, MEJL_DB: "/finns/inte" }, log: (l) => shown.push(l) });
-  const lage = Object.fromEntries(rows.map((r) => [r.mapp, `${r.lage} ${r.antal}`]));
-  assert.equal(lage["INBOX.Arkiv"], "läses 2");
-  assert.equal(lage["INBOX.Loner"], "läses aldrig 1");
-  assert.equal(lage["INBOX.Loner.Gamla"], "läses aldrig 1");
-  assert.equal(lage["INBOX.Privat"], "läses aldrig 1");
-  assert.equal(lage["INBOX.Sent Items"], "skickat 1");
-  assert.equal(shown.at(-1), "Läses: 2 mejl, skickat: 4, läses aldrig: 6");
-  assert.ok(!shown.join("\n").includes("@"), "inga adresser i listan");
-
-  const log = [];
-  const result = await importAll({ env, log: (l) => log.push(l) });
-  assert.deepEqual(result, { in: { lasta: 1, olasbara: 0 }, ut: { lasta: 5, olasbara: 0 }, besvarade: 3, franCitat: 2 });
-  assert.deepEqual(log, [
-    "Läses aldrig: Loner, INBOX.Finns inte",
-    "Inkorgen: 0 mejl lästa",
-    "INBOX.Arkiv: 2 mejl lästa",
-    "Skickat: 3 mejl lästa",
-    "INBOX.Sent Items: 1 mejl lästa",
-    "Frågor med svar i arkivet: 3, varav 2 hämtade ur citatet i svaret",
-  ]);
-  const never = await (await open(env)).query("SELECT COUNT(*) AS n FROM mejl WHERE message_id LIKE 'x%'");
-  assert.equal(never[0].n, 0, "löner, raderat, privat och papperskorgen läses aldrig");
-
-  const db = await open(env);
-  t.after(() => db.close());
-  const [q] = await db.query("SELECT * FROM mejl WHERE mapp = ?", [CITAT]);
-  assert.deepEqual({ id: q.message_id, fran: q.fran, amne: q.amne, text: q.text, riktning: q.riktning }, { id: "gone@example.com", fran: "bo@example.com", amne: "Återbetalning", text: "Kan jag få pengarna tillbaka för vårens kurs?", riktning: "in" });
-  const [hit] = await similarAnswered(db, '"pengarna" OR "tillbaka"');
-  assert.match(hit.fraga, /^Kan jag få pengarna/);
-  assert.match(hit.svar, /^Hej Bo,\n\nPengarna betalas tillbaka före kursstart\.$/);
-  assert.equal((await db.query("SELECT COUNT(*) AS n FROM mejl WHERE message_id = 't1@example.com'"))[0].n, 0, "papperskorgen läses inte");
-  assert.equal((await db.query("SELECT riktning FROM mejl WHERE message_id = 'own@exempel.se'"))[0].riktning, "ut");
-
-  // If the real question turns up later, it takes the quote's place, searchable once.
-  const { saveMail } = await import("../lib/db.js");
-  await saveMail(db, [{ messageId: "gone@example.com", svarPa: "", riktning: "in", mapp: "INBOX", uid: 9, fran: "bo@example.com", till: "info@exempel.se", amne: "Återbetalning", datum: "2026-10-06T07:00:00.000Z", text: "Kan jag få pengarna tillbaka för vårens kurs? Mvh Bo" }]);
-  assert.deepEqual((await db.query("SELECT mapp FROM mejl WHERE message_id = 'gone@example.com'")).map((r) => r.mapp), ["INBOX"]);
-  assert.equal((await db.query("SELECT COUNT(*) AS n FROM mejl_fts WHERE mejl_fts MATCH '\"pengarna\"'"))[0].n, 2, "frågan och svaret, inte citatet också");
-});
-
 test("prov: de senaste mejlen i inkorgen får utkast direkt", async (t) => {
   const { env, client } = await setup(t);
   await importAll({ env, log: () => {} });
@@ -441,41 +153,6 @@ test("prov: de senaste mejlen i inkorgen får utkast direkt", async (t) => {
   assert.equal(log[0], "Prov: de senaste 2 mejlen i inkorgen får utkast.");
   assert.deepEqual({ nya: stats.nya, utkast: stats.utkast }, { nya: 2, utkast: 2 });
   assert.deepEqual((await drafts(client)).map((d) => d.mail.svarPa).sort(), ["q2@example.com", "q3@example.com"]);
-});
-
-test("importen: bryts anslutningen kopplar den upp igen och fortsätter, och en ny körning tar vid", async (t) => {
-  const { env } = await setup(t);
-  env.MEJL_VANTA_MS = "0";
-  // The first connection is closed by the "server" while the inbox is being fetched.
-  let made = 0;
-  const flaky = (e) => {
-    const c = connect(e);
-    if (++made === 1) {
-      const fetch = c.fetch.bind(c);
-      c.fetch = async function* (...args) {
-        let n = 0;
-        for await (const m of fetch(...args)) {
-          if (++n === 2) c.close();
-          yield m;
-        }
-      };
-    }
-    return c;
-  };
-  const log = [];
-  const result = await importAll({ env, log: (l) => log.push(l), connectTo: flaky });
-  assert.equal(made, 2, "en ny anslutning");
-  assert.ok(log.includes("Inkorgen: anslutningen bröts, kopplar upp igen (1 av 5)"));
-  assert.deepEqual(result, { in: { lasta: 3, olasbara: 0 }, ut: { lasta: 2, olasbara: 0 }, besvarade: 2, franCitat: 0 });
-
-  // A run that stopped halfway is picked up by the next: the mark is set before reading.
-  const db = await open(env);
-  await db.query("DELETE FROM mejl_fts WHERE rowid IN (SELECT id FROM mejl WHERE message_id = 'q3@example.com')");
-  await db.query("DELETE FROM mejl WHERE message_id = 'q3@example.com'");
-  await db.close();
-  const again = [];
-  await importAll({ env, log: (l) => again.push(l) });
-  assert.equal(again[0], "Inkorgen: 1 mejl lästa, 2 fanns redan");
 });
 
 test("körningen: ett mejl i en tråd som är flaggad i inkorgen får inget utkast", async (t) => {
@@ -494,108 +171,6 @@ test("körningen: ett mejl i en tråd som är flaggad i inkorgen får inget utka
   assert.deepEqual({ nya: stats.nya, utkast: stats.utkast, hoppade: stats.hoppade }, { nya: 2, utkast: 1, hoppade: 1 });
   assert.deepEqual(stats.skal, { "flaggad tråd": 1 });
   assert.equal(ai.calls.length, 1, "modellen frågas inte om den flaggade tråden");
-});
-
-test("veckorapporten: siffror, lärdomar och förslag hamnar som ett mejl i inkorgen, och får inget utkast", async (t) => {
-  const { env, client } = await setup(t);
-  env.MEJL_FRAN = "Exempelbolaget <info@exempel.se>";
-  env.MEJL_IMAP_USER = "info@exempel.se";
-  env.MEJL_RAPPORT_SVAR = "agare@example.com";
-  const { report } = await import("../rapport.mjs");
-  const { saveDraft } = await import("../lib/db.js");
-  const { saveLesson } = await import("../lib/larande.js");
-  // kor needs the same login as the test server, so it gets its own copy of env.
-  const korEnv = { ...env, MEJL_IMAP_USER: "testuser" };
-  await run({ env: korEnv, ai: fakeAi({}), log: () => {} });
-
-  const db = await open(env);
-  for (const [id, atgard, kategori] of [["r1", "utkast", "friskvård"], ["r2", "utkast", "friskvård"], ["r3", "utkast", "byte av kurs"], ["r4", "hoppa_over", "reklam"]]) {
-    await saveDraft(db, { messageId: `${id}@example.com`, atgard, kategori, modell: "m", text: "", skal: "" });
-  }
-  await saveLesson(db, { messageId: "r1@example.com", skickatId: "s1", kategori: "friskvård", likhet: 0.95, grad: "skickat nästan som det var", typ: "inget", lardom: "", regelforslag: "", modell: "" });
-  await saveLesson(db, { messageId: "r3@example.com", skickatId: "s3", kategori: "byte av kurs", likhet: 0.3, grad: "omskrivet", typ: "regel", lardom: "Byte ska bekräftas med vilken grupp kunden flyttas till.", regelforslag: "Skriv alltid vilken grupp kunden flyttas till.", modell: "m" });
-  await db.close();
-
-  const ai = fakeAi({ sammanfattning: "Friskvårdssvaren skickades nästan som de var. Byten skrevs om.", forslag: [{ regel: "Skriv alltid vilken grupp kunden flyttas till vid byte.", varfor: "Ett byte skrevs om för att gruppen saknades.", antal: 1 }] });
-  const log = [];
-  const out = await report({ env: { ...env, MEJL_IMAP_USER: "testuser" }, ai, now: new Date("2026-11-30T06:23:00Z"), log: (l) => log.push(l) });
-  assert.equal(out.vecka, 49);
-  assert.equal(log[0], "Veckorapport vecka 49: 3 utkast, 1 lärdomar, 1 förslag på regler");
-  assert.match(ai.calls[0].messages[0].content, /<regler>\n[\s\S]*Hälsa med Hej[\s\S]*<lardomar>\n1\. \[regel, byte av kurs\] Byte ska bekräftas/);
-
-  // The report is in the inbox, unread, from the agent, with replies going to the chosen address.
-  const lock = await client.getMailboxLock("INBOX");
-  let mail;
-  try {
-    await client.noop();
-    const last = await client.fetchOne("*", { source: true, flags: true });
-    assert.ok(!last.flags.has("\\Seen"));
-    mail = await parseMail(last.source, { mapp: "INBOX", uid: last.uid, riktning: "in" });
-  } finally {
-    lock.release();
-  }
-  assert.equal(mail.amne, "Mejlagenten: veckorapport vecka 49");
-  assert.equal(mail.svaraTill, "agare@example.com");
-  for (const line of ["- Utkast: 3", "- Hoppade över (reklam, autosvar, sådant reglerna undantar): 1", "- Skickat nästan som det var: 1", "- Omskrivet: 1", "- friskvård: 2", "1. Skriv alltid vilken grupp kunden flyttas till vid byte.", "   Varför: Ett byte skrevs om för att gruppen saknades. (1 gång)"]) {
-    assert.ok(mail.text.includes(line), `saknar: ${line}`);
-  }
-  assert.ok(!log.join("\n").includes("@"));
-
-  // The next run does not draft a reply to the report.
-  const stats = await run({ env: korEnv, ai: fakeAi({ atgard: "utkast", kategori: "x", svar: "Hej", skal: "x" }), log: () => {} });
-  assert.deepEqual({ nya: stats.nya, utkast: stats.utkast, skal: stats.skal }, { nya: 1, utkast: 0, skal: { "automatiskt svar": 1 } });
-  const db2 = await open(env);
-  t.after(() => db2.close());
-  assert.equal((await db2.query("SELECT COUNT(*) AS n FROM mejl WHERE amne LIKE 'Mejlagenten:%'"))[0].n, 0, "rapporten arkiveras inte");
-});
-
-test("svar på veckorapporten: valda förslag blir regler, en gång, och syns i nästa rapport", async (t) => {
-  const { env, client } = await setup(t);
-  const { report } = await import("../rapport.mjs");
-  const { saveLesson } = await import("../lib/larande.js");
-  const { readFile, writeFile } = await import("node:fs/promises");
-  env.MEJL_REGLER = path.join(path.dirname(env.MEJL_DB), "regler.md");
-  await writeFile(env.MEJL_REGLER, "## Ton\n\n- Hälsa med Hej :)\n");
-  await run({ env, ai: fakeAi({}), log: () => {} });
-
-  const db = await open(env);
-  await saveLesson(db, { messageId: "x@example.com", skickatId: "s", kategori: "byte", likhet: 0.2, grad: "omskrivet", typ: "regel", lardom: "Skriv vilken grupp.", regelforslag: "", modell: "m" });
-  await db.close();
-  const forslag = [
-    { regel: "Skriv alltid vilken grupp kunden flyttas till vid byte.", varfor: "x", antal: 2 },
-    { regel: "Svara alltid inom en dag.", varfor: "y", antal: 1 },
-  ];
-  const { messageId } = await report({ env, ai: fakeAi({ sammanfattning: "S", forslag }), now: new Date("2026-11-30T06:23:00Z"), log: () => {} });
-
-  // The person who handles the mail answers from the mailbox: the reply is in the sent folder.
-  await client.append("INBOX.Sent", `From: info@exempel.se\r\nTo: info@exempel.se\r\nSubject: Re: Mejlagenten: veckorapport vecka 49\r\nMessage-ID: <svar1@exempel.se>\r\nIn-Reply-To: <${messageId}>\r\n\r\nNummer 1 men inte 2. Lägg också till att vi har stängt under jullovet.\r\n\r\nDen 30 nov. 2026 kl. 07:23 skrev Exempelbolaget <info@exempel.se>:\r\n> 1. Skriv alltid vilken grupp\r\n`);
-  const asked = [];
-  const ai = fakeAi((req) => {
-    asked.push(req.messages[0].content);
-    return { regler: ["Skriv alltid vilken grupp kunden flyttas till vid byte.", "Vi har stängt under jullovet."], skal: "Valde 1 och en egen regel." };
-  });
-  let stats = await run({ env, ai, log: () => {} });
-  assert.deepEqual(stats.nyaRegler, ["Skriv alltid vilken grupp kunden flyttas till vid byte.", "Vi har stängt under jullovet."]);
-  assert.match(asked[0], /<forslag>\n1\. Skriv alltid vilken grupp kunden flyttas till vid byte\.\n2\. Svara alltid inom en dag\.\n<\/forslag>/);
-  assert.match(asked[0], /<svar>\nNummer 1 men inte 2\. Lägg också till att vi har stängt under jullovet\.\n<\/svar>/, "bara svaret, inte det citerade");
-  const rules = await readFile(env.MEJL_REGLER, "utf8");
-  assert.match(rules, /^## Ton\n\n- Hälsa med Hej :\)\n\n## Från veckorapporterna\n/);
-  assert.match(rules, /<!-- vecka 49 -->\n- Skriv alltid vilken grupp kunden flyttas till vid byte\.\n- Vi har stängt under jullovet\.\n$/);
-  assert.match(summary(stats), /Nya regler från svar på veckorapporten:\n- Skriv alltid vilken grupp/);
-
-  // The reply is not an answer to a customer: it is not in the archive.
-  const db2 = await open(env);
-  t.after(() => db2.close());
-  assert.equal((await db2.query("SELECT COUNT(*) AS n FROM mejl WHERE message_id IN ('svar1@exempel.se', ?)", [messageId]))[0].n, 0);
-
-  // The same reply is never read twice, and the next report lists the new rules.
-  stats = await run({ env, ai, log: () => {} });
-  assert.deepEqual(stats.nyaRegler, []);
-  assert.equal(asked.length, 1);
-  const next = await report({ env, ai: fakeAi({ sammanfattning: "", forslag: [] }), now: new Date("2026-12-07T06:23:00Z"), log: () => {} });
-  assert.match(next.text, /NYA REGLER SEDAN FÖRRA RAPPORTEN\n- Skriv alltid vilken grupp kunden flyttas till vid byte\.\n- Vi har stängt under jullovet\./);
-  const third = await report({ env, ai: fakeAi({ sammanfattning: "", forslag: [] }), now: new Date("2026-12-14T06:23:00Z"), log: () => {} });
-  assert.doesNotMatch(third.text, /NYA REGLER/, "varje ny regel nämns en gång");
 });
 
 test("testutkast: ett i varje utkastmapp, och loggen säger vilken agenten använder", async (t) => {
@@ -670,48 +245,166 @@ test("sortering, tråd, bilagor, maskning och förbrukning", async (t) => {
   t.after(() => db.close());
   const rows = await db.query("SELECT modell, anrop, in_tok FROM forbrukning ORDER BY modell");
   assert.deepEqual(rows.map((r) => [r.modell, r.anrop, r.in_tok]), [["claude-haiku-5-5", 2, 200], ["claude-sonnet-5-5", 1, 100]]);
-  assert.match(summary(stats), /Anrop till Claude:\n- claude-haiku-5-5: 2\n- claude-sonnet-5-5: 1/);
+  assert.match(summary(stats), /Anrop till AI-tjänsten:\n- claude-haiku-5-5: 2\n- claude-sonnet-5-5: 1/);
 });
 
-test("mallar hamnar i underlaget, och gamla mejl rensas efter lagringstiden", async (t) => {
+test("körningen: ett mejl provas högst tre gånger, och ett stopp i AI-tjänsten hoppar inte över något", async (t) => {
   const { env, client } = await setup(t);
-  const { mkdir, writeFile } = await import("node:fs/promises");
-  await mkdir(env.MEJL_MALLAR, { recursive: true });
-  await writeFile(path.join(env.MEJL_MALLAR, "friskvard.md"), "# Friskvård\nVi tar emot Epassi. Välj faktura när du bokar.");
-  const { knowledge } = await import("../lib/kunskap.js");
-  const k = await knowledge(env);
-  assert.match(k.text, /# Mallar\n[\s\S]*<mall fil="friskvard.md">\n# Friskvård\nVi tar emot Epassi/);
-  assert.equal(k.regler, "## Ton\n- Hälsa med Hej.");
+  const quiet = () => {};
+  await run({ env, ai: fakeAi({}), log: quiet });
+  await client.append("INBOX", "From: A <a@example.com>\r\nSubject: Ett\r\nMessage-ID: <t1@example.com>\r\n\r\nFråga om parkering\r\n");
 
-  // The fixture mail is from October 2026: with a retention of one day, everything old goes.
-  await importAll({ env, log: () => {} });
-  env.MEJL_SPARA_DAGAR = "1";
-  const stats = await run({ env, ai: fakeAi({}), log: () => {} });
-  assert.equal(stats.rensade, 5);
+  // The key is wrong: the run stops, nothing is counted against the mail, and it is still next.
+  const stopped = fakeAi(() => { throw Object.assign(new Error("invalid x-api-key"), { status: 401 }); });
+  for (let i = 0; i < 4; i++) await assert.rejects(run({ env, ai: stopped, log: quiet }), /Inget mejl har hoppats över/);
+
+  // The mail itself cannot be handled: three tries, then it is left.
+  const broken = fakeAi(() => { throw new Error("trasigt svar"); });
+  const seen = [];
+  for (let i = 0; i < 4; i++) { const s = await run({ env, ai: broken, log: quiet }); seen.push([s.nya, s.fel, s.uppgivna]); }
+  assert.deepEqual(seen, [[1, 1, 0], [1, 1, 0], [1, 1, 1], [0, 0, 0]]);
+});
+
+test("körningen: ett känsligt mejl får utkast men sparas inte i arkivet", async (t) => {
+  const { env, client } = await setup(t);
+  env.MEJL_SORTERA_MODELL = "claude-haiku-5-5";
+  await run({ env, ai: fakeAi({}), log: () => {} });
+  await client.append("INBOX", "From: A <a@example.com>\r\nSubject: Min lön\r\nMessage-ID: <k1@example.com>\r\n\r\nJag undrar om lönen för november.\r\n");
+  const ai = fakeAi((req) => (req.output_config.format.schema.properties.svar_behovs ? { svar_behovs: true, kategori: "lön", skal: "x", kansligt: true } : { atgard: "utkast", kategori: "lön", svar: "Hej! Vi återkommer.", skal: "x" }));
+  assert.equal((await run({ env, ai, log: () => {} })).utkast, 1);
+  await client.append("INBOX.Sent", "From: info@exempel.se\r\nTo: a@example.com\r\nSubject: Re: Min lön\r\nMessage-ID: <k2@exempel.se>\r\nIn-Reply-To: <k1@example.com>\r\n\r\nLönen kommer den 25.\r\n");
+  await run({ env, ai, log: () => {} });
   const db = await open(env);
   t.after(() => db.close());
-  assert.equal((await db.query("SELECT COUNT(*) AS n FROM mejl"))[0].n, 0);
-  assert.equal((await db.query("SELECT COUNT(*) AS n FROM mejl_fts"))[0].n, 0);
-  // Once a day only.
-  assert.equal((await run({ env, ai: fakeAi({}), log: () => {} })).rensade, 0);
+  assert.equal((await db.query("SELECT COUNT(*) AS n FROM mejl WHERE message_id IN ('k1@example.com', 'k2@exempel.se')"))[0].n, 0);
+  assert.equal((await db.query("SELECT text FROM utkast WHERE message_id = 'k1@example.com'"))[0].text, "");
 });
 
-test("kontrollen: bockar för det som fungerar, kryss för det som saknas, aldrig några värden", async (t) => {
-  const { env } = await setup(t);
-  const { check } = await import("../kontroll.mjs");
-  const ai = { models: { async retrieve(m) { if (m === "claude-haiku-5-5") { const e = new Error("not found"); e.status = 404; throw e; } return { id: m }; } } };
-  const log = [];
-  const { failed } = await check({ env: { ...env, MEJL_SORTERA_MODELL: "claude-haiku-5-5", MEJL_SIGNATUR_FIL: "/finns/inte" }, ai, log: (l) => log.push(l) });
-  const text = log.join("\n");
-  assert.match(text, /^✗ Secrets saknas: ANTHROPIC_API_KEY$/m);
-  assert.match(text, /^✓ Inloggningen i brevlådan fungerar$/m);
-  assert.match(text, /^✓ Skickat: INBOX\.Sent$/m);
-  assert.match(text, /^✓ Utkasten läggs i: INBOX\.Drafts\./m);
-  assert.match(text, /^✓ Databasen svarar \(fil\), arkivet har 0 mejl$/m);
-  assert.match(text, /^! Databasen är filen /m);
-  assert.match(text, /^✓ Claude: nyckeln fungerar och modellen claude-sonnet-5-5 finns$/m);
-  assert.match(text, /^✗ Claude, modellen claude-haiku-5-5: not found$/m);
-  assert.match(text, /^! Ingen signatur/m);
-  assert.equal(failed, 2);
-  assert.ok(!text.includes("testpass"), "lösenordet syns aldrig");
+const plain = (id, from, subject, body, extra = "") => `From: ${from}\r\nTo: info@exempel.se\r\nSubject: ${subject}\r\nMessage-ID: <${id}>\r\n${extra}\r\n${body}\r\n`;
+const DRAFT = { atgard: "utkast", kategori: "x", svar: "Hej! Ja.", skal: "x" };
+
+test("körningen: går databasen eller utkastmappen sönder blir det aldrig två utkast", async (t) => {
+  const { env, client } = await setup(t);
+  const quiet = () => {};
+  await run({ env, ai: fakeAi({}), log: quiet });
+  await client.append("INBOX", plain("d1@example.com", "A <a@example.com>", "Ett", "Fråga om parkering"));
+  await run({ env, ai: fakeAi(() => { throw new Error("trasigt svar"); }), log: quiet });
+  const db = await open(env);
+  t.after(() => db.close());
+  await db.query("CREATE TRIGGER trasig BEFORE INSERT ON utkast WHEN NEW.atgard = 'paborjat' BEGIN SELECT RAISE(ABORT, 'full'); END");
+  await run({ env, ai: fakeAi(DRAFT), log: quiet });
+  assert.equal((await drafts(client)).length, 0, "utkastet läggs först när det är sparat");
+  await db.query("DROP TRIGGER trasig");
+  // The mailbox refuses the draft: the mail is tried again.
+  const { connect } = await import("../lib/imap.js");
+  const refuses = (e) => { const c = connect(e); c.append = async () => { throw new Error("nej"); }; return c; };
+  env.MEJL_UTKASTMAPP = "INBOX.Drafts";
+  await client.append("INBOX", plain("d2@example.com", "B <b@example.com>", "Två", "Fråga om salsa"));
+  await run({ env, ai: fakeAi(DRAFT), log: quiet, connectTo: refuses });
+  assert.equal((await db.query("SELECT COUNT(*) AS n FROM utkast WHERE atgard = 'utkast'"))[0].n, 0);
+  for (let i = 0; i < 3; i++) await run({ env, ai: fakeAi(DRAFT), log: quiet });
+  assert.deepEqual((await drafts(client)).map((d) => d.mail.svarPa), ["d2@example.com"]);
+});
+
+test("felen från AI-tjänsten: konto stannar alltid, för mycket på en gång bara ett tag", () => {
+  const e = (status, message = "x") => serviceFault(Object.assign(new Error(message), { status }));
+  assert.equal(e(429, "Request too large on tokens per min. Add a payment method at /account/billing"), "avbrott");
+  assert.equal(e(429, "You exceeded your current quota, please check your plan and billing details."), "konto");
+  assert.equal(e(400, "You have reached your specified API usage limits."), "konto");
+  assert.equal(e(401), "konto");
+  assert.equal(e(529), "avbrott");
+  assert.equal(e(400, "prompt is too long"), "");
+});
+
+test("körningen: ett känsligt mejl som redan är besvarat, eller provas igen, sparas inte heller", async (t) => {
+  const { env, client } = await setup(t);
+  env.MEJL_SORTERA_MODELL = "claude-haiku-5-5";
+  const quiet = () => {};
+  await run({ env, ai: fakeAi({}), log: quiet });
+  const sorted = { svar_behovs: true, kategori: "lön", skal: "x", kansligt: true };
+  const sorting = (req) => req.output_config.format.schema.properties.svar_behovs;
+  // Answered before the agent saw it.
+  await client.append("INBOX", plain("k1@example.com", "A <a@example.com>", "Lön", "Min lön är fel"));
+  await client.append("INBOX.Sent", "From: info@exempel.se\r\nTo: a@example.com\r\nSubject: Re: Lön\r\nMessage-ID: <k2@exempel.se>\r\nIn-Reply-To: <k1@example.com>\r\n\r\nLönen rättas.\r\n");
+  const ai = fakeAi((req) => (sorting(req) ? sorted : DRAFT));
+  assert.deepEqual((await run({ env, ai, log: quiet })).skal, { "redan besvarat": 1 });
+  // Found sensitive, then the service fails; at the next try neither the sorting nor the mark is lost.
+  await client.append("INBOX", plain("k3@example.com", "B <b@example.com>", "Lön", "Min lön saknas"));
+  await run({ env, ai: fakeAi((req) => { if (sorting(req)) return sorted; throw new Error("trasigt"); }), log: quiet });
+  await run({ env, ai: fakeAi((req) => { if (sorting(req)) throw new Error("trasigt"); return DRAFT; }), log: quiet });
+  const db = await open(env);
+  t.after(() => db.close());
+  assert.equal((await db.query("SELECT COUNT(*) AS n FROM mejl WHERE message_id LIKE 'k%'"))[0].n, 0);
+  assert.equal((await db.query("SELECT text FROM utkast WHERE message_id = 'k3@example.com'"))[0].text, "");
+});
+
+test("körningen: ett vidarebefordrat mejl är inte besvarat", async (t) => {
+  const { env, client } = await setup(t);
+  await run({ env, ai: fakeAi({}), log: () => {} });
+  await client.append("INBOX", plain("v1@example.com", "A <a@example.com>", "Fråga", "Har ni salsa på tisdagar?"));
+  await client.append("INBOX.Sent", "From: info@exempel.se\r\nTo: kollega@exempel.se\r\nSubject: Fwd: Fråga\r\nMessage-ID: <v2@exempel.se>\r\nReferences: <v1@example.com>\r\n\r\nKan du ta den?\r\n");
+  assert.equal((await run({ env, ai: fakeAi(DRAFT), log: () => {} })).utkast, 1);
+});
+
+test("körningen: stoppas den mellan att utkastet sparas och läggs blir det ändå ett, och bara ett", async (t) => {
+  const { env, client } = await setup(t);
+  const quiet = () => {};
+  await run({ env, ai: fakeAi({}), log: quiet });
+  await client.append("INBOX", plain("p1@example.com", "A <a@example.com>", "Ett", "Fråga om parkering"));
+  await run({ env, ai: fakeAi(DRAFT), log: quiet });
+  const db = await open(env);
+  t.after(() => db.close());
+  const back = async () => {
+    await db.query("UPDATE utkast SET atgard = 'paborjat'");
+    await db.query("UPDATE lage SET varde = varde - 1 WHERE nyckel LIKE 'inkorg:%'");
+  };
+  // Stopped after the draft was placed: it is found, and nothing is written.
+  await back();
+  const ai = fakeAi(DRAFT);
+  assert.equal((await run({ env, ai, log: quiet })).utkast, 1);
+  assert.equal(ai.calls.length, 0);
+  assert.equal((await drafts(client)).length, 1);
+  assert.equal((await db.query("SELECT atgard FROM utkast"))[0].atgard, "utkast");
+  // Stopped before: it is written.
+  const lock = await client.getMailboxLock("INBOX.Drafts");
+  await client.messageDelete("1:*");
+  lock.release();
+  await back();
+  await run({ env, ai, log: quiet });
+  assert.equal((await drafts(client)).length, 1);
+});
+
+test("körningen: flera för stora mejl, eller ett otolkbart rapportsvar, håller inte upp inkorgen", async (t) => {
+  const { env, client } = await setup(t);
+  const quiet = () => {};
+  await run({ env, ai: fakeAi({}), log: quiet });
+  for (const id of ["stor1", "stor2", "liten"]) await client.append("INBOX", plain(`${id}@example.com`, "A <a@example.com>", id, `Fråga ${id}`));
+  const ai = fakeAi((req) => { if (/Fråga stor/.test(JSON.stringify(req.messages))) throw Object.assign(new Error("too large"), { status: 429 }); return DRAFT; });
+  let n = 0;
+  while (!(await drafts(client)).length && n < 30) { n++; await run({ env, ai, log: quiet }).catch(() => {}); }
+  assert.ok(n <= 11, `${n} körningar`);
+
+  const db = await open(env);
+  t.after(() => db.close());
+  await db.query("INSERT INTO lage (nyckel, varde) VALUES ('rapport:r1@exempel.se', ?)", [JSON.stringify({ vecka: "2026-41", forslag: ["Regel"] })]);
+  await client.append("INBOX.Sent", "From: info@exempel.se\r\nTo: info@exempel.se\r\nSubject: Re: Rapport\r\nMessage-ID: <r2@exempel.se>\r\nIn-Reply-To: <r1@exempel.se>\r\n\r\nJa till 1\r\n");
+  await client.append("INBOX", plain("efter@example.com", "A <a@example.com>", "efter", "Fråga efter"));
+  let asked = 0;
+  const avbojer = fakeAi((req) => { if (!req.output_config.format.schema.properties.atgard) { asked++; throw new Error("Modellen avböjde"); } return DRAFT; });
+  for (let i = 0; i < 5; i++) await run({ env, ai: avbojer, log: quiet }).catch(() => {});
+  assert.ok((await drafts(client)).some((d) => d.mail.svarPa === "efter@example.com"));
+  assert.equal(asked, 3);
+});
+
+test("körningen: ett avbrott när ett besvarat mejl sorteras stannar körningen, så att det sorteras sedan", async (t) => {
+  const { env, client } = await setup(t);
+  env.MEJL_SORTERA_MODELL = "claude-haiku-5-5";
+  await run({ env, ai: fakeAi({}), log: () => {} });
+  await client.append("INBOX", plain("a1@example.com", "A <a@example.com>", "Lön", "Min lön är fel"));
+  await client.append("INBOX.Sent", "From: info@exempel.se\r\nTo: a@example.com\r\nSubject: Re: Lön\r\nMessage-ID: <a2@exempel.se>\r\nIn-Reply-To: <a1@example.com>\r\n\r\nLönen rättas.\r\n");
+  await assert.rejects(run({ env, ai: fakeAi(() => { throw Object.assign(new Error("nere"), { status: 529 }); }), log: () => {} }), /Inget mejl har hoppats över/);
+  await run({ env, ai: fakeAi({ svar_behovs: true, kategori: "lön", skal: "x", kansligt: true }), log: () => {} });
+  const db = await open(env);
+  t.after(() => db.close());
+  assert.equal((await db.query("SELECT COUNT(*) AS n FROM mejl WHERE message_id LIKE 'a%@ex%'"))[0].n, 0);
 });
