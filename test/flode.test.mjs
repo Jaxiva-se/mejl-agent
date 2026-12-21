@@ -33,7 +33,7 @@ test("körningen: börjar från nu, skriver utkast i tråden och gör inget två
   // The model was asked once, with the earlier answer about changing course and the site as cached knowledge.
   assert.equal(ai.calls.length, 1);
   const [req] = ai.calls;
-  assert.equal(req.model, "claude-sonnet-5-5");
+  assert.equal(req.model, "claude-sonnet-5-6");
   assert.equal(req.tool_choice, undefined, "nyare modeller tar inte emot ett tvingat verktyg");
   assert.equal(req.output_config.format.type, "json_schema");
   assert.deepEqual(req.output_config.format.schema.required, ["atgard", "kategori", "svar", "skal"]);
@@ -62,7 +62,7 @@ test("körningen: börjar från nu, skriver utkast i tråden och gör inget två
   const [saved] = await db.query("SELECT * FROM utkast");
   assert.equal(saved.message_id, "n1@example.com");
   assert.equal(saved.atgard, "utkast");
-  assert.equal(saved.modell, "claude-sonnet-5-5");
+  assert.equal(saved.modell, "claude-sonnet-5-6");
   assert.match(saved.text, /^Hej Dan/);
   assert.equal(JSON.parse(saved.kallor).length, 1);
 
@@ -239,13 +239,13 @@ test("sortering, tråd, bilagor, maskning och förbrukning", async (t) => {
   assert.doesNotMatch(text, /070-123|850312/);
 
   // Usage per model is counted and saved for the report.
-  assert.deepEqual(Object.keys(stats.forbrukning).sort(), ["claude-haiku-5-5", "claude-sonnet-5-5"]);
+  assert.deepEqual(Object.keys(stats.forbrukning).sort(), ["claude-haiku-5-5", "claude-sonnet-5-6"]);
   assert.equal(stats.forbrukning["claude-haiku-5-5"].anrop, 2);
   const db = await open(env);
   t.after(() => db.close());
   const rows = await db.query("SELECT modell, anrop, in_tok FROM forbrukning ORDER BY modell");
-  assert.deepEqual(rows.map((r) => [r.modell, r.anrop, r.in_tok]), [["claude-haiku-5-5", 2, 200], ["claude-sonnet-5-5", 1, 100]]);
-  assert.match(summary(stats), /Anrop till AI-tjänsten:\n- claude-haiku-5-5: 2\n- claude-sonnet-5-5: 1/);
+  assert.deepEqual(rows.map((r) => [r.modell, r.anrop, r.in_tok]), [["claude-haiku-5-5", 2, 200], ["claude-sonnet-5-6", 1, 100]]);
+  assert.match(summary(stats), /Anrop till AI-tjänsten:\n- claude-haiku-5-5: 2\n- claude-sonnet-5-6: 1/);
 });
 
 test("körningen: ett mejl provas högst tre gånger, och ett stopp i AI-tjänsten hoppar inte över något", async (t) => {
