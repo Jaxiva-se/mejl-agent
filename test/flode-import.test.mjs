@@ -203,7 +203,7 @@ test("kontrollen: bockar för det som fungerar, kryss för det som saknas, aldri
   assert.match(text, /^✓ Utkasten läggs i: INBOX\.Drafts\./m);
   assert.match(text, /^✓ Databasen svarar \(fil\), arkivet har 0 mejl$/m);
   assert.match(text, /^! Databasen är filen /m);
-  assert.match(text, /^✓ Claude: nyckeln fungerar och modellen claude-sonnet-5-6 finns$/m);
+  assert.match(text, /^✓ Claude: nyckeln fungerar och modellen claude-sonnet-5-5 finns$/m);
   assert.match(text, /^✗ Claude, modellen claude-haiku-5-5: not found$/m);
   assert.match(text, /^! Ingen signatur/m);
   assert.equal(failed, 2);

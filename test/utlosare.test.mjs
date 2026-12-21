@@ -29,7 +29,7 @@ test("adminsidan kräver nyckeln och visar bara antal", async () => {
     ["MAX(skapad)", [{ t: "2026-12-02T09:00:00Z" }]],
     ["FROM larande", [{ bra: 3, alla: 4 }]],
     ["COUNT(*) AS n FROM mejl", [{ n: 8520 }]],
-    ["FROM forbrukning", [{ modell: "claude-sonnet-5-6", i: 1_000_000, u: 0, cl: 0, cs: 0 }]],
+    ["FROM forbrukning", [{ modell: "claude-sonnet-5-5", i: 1_000_000, u: 0, cl: 0, cs: 0 }]],
   ]);
   assert.deepEqual(await mailboxStatus(db), { utkast: 12, hoppade: 5, fel: 0, senasteUtkast: "2026-12-02T09:00:00Z", traff: 75, arkiv: 8520, kostnad: 2 });
   const env = { NYCKEL: "hemlig", BREVLADOR: JSON.stringify([{ namn: "udc", d1: "DB_UDC" }]), DB_UDC: db, REPO: "a/b", GITHUB_TOKEN: "t" };

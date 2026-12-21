@@ -178,7 +178,7 @@ mejl, hittas det inte.
 | `MEJL_MAX` | `30` | Högst så många mejl per körning |
 | `MEJL_RAPPORT_SVAR` | (brevlådan) | Om svar på veckorapporten också ska gå till någon annan |
 | `MEJL_AI` | `claude` | AI-tjänsten: `claude`, `openai` eller `mistral` (se nedan) |
-| `MEJL_MODELL` | `claude-sonnet-5-6` | Modellen som skriver. För Mistral `mistral-large-latest`, för OpenAI måste den väljas. `CLAUDE_MODEL` fungerar också |
+| `MEJL_MODELL` | `claude-sonnet-5-5` | Modellen som skriver. För Mistral `mistral-large-latest`, för OpenAI måste den väljas. `CLAUDE_MODEL` fungerar också |
 | `MEJL_SORTERA_MODELL` | `claude-haiku-5-5` | Modellen som sorterar bort det som inte väntar på svar. För Mistral `mistral-small-latest`, för OpenAI samma som `MEJL_MODELL`. `av` stänger av steget |
 | `MEJL_DATABAS` | `d1` | Databasen: `d1`, `mysql`, `mariadb`, `postgres`, `sqlserver` eller `fil` (se nedan) |
 | `MEJL_SPARA_DAGAR` | `730` | Hur länge mejlen sparas i arkivet |
