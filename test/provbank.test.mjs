@@ -105,6 +105,9 @@ test("mönstren i skälen: delvis och annat sammanfattas, maskerat, och syns i t
   assert.equal(s.monster.length, 1);
   const call = ai.calls.find((c) => c.output_config?.format?.schema?.properties?.monster);
   assert.equal(call.model, "claude-opus-5-5");
+  // Each question is answered as on the day it came.
+  assert.ok(ai.calls.some((c) => /Dagens datum: 2025-01-10/.test(JSON.stringify(c.messages))));
+  assert.ok(ai.calls.some((c) => /Dagens datum: 2025-03-10/.test(JSON.stringify(c.messages))));
   assert.doesNotMatch(JSON.stringify(call.messages), /070-123 45 67/);
   assert.match(lines.join("\n"), /Priset för byte saknas\*\* \(2, lägg till i kunskapen\)/);
   // Only the patterns, again, for the same run.

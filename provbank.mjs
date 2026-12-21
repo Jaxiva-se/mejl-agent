@@ -138,7 +138,8 @@ export async function bench({ env = process.env, ai, antal = 100, manader = 12, 
         } else {
           const tidigare = await search.find({ amne: q.amne, text: q.text, messageId: q.message_id, fore: q.svar_datum });
           const trad = (await threadMails(db, [q.svar_pa])).filter((t) => t.datum && t.datum < datum);
-          svar = await writeDraft({ client, model, kunskap, mejl, tidigare, trad });
+          // Answered as on the day it came: with today's date an old question is about something past.
+          svar = await writeDraft({ client, model, kunskap, mejl, tidigare, trad, idag: datum || undefined });
         }
         const l = svar.atgard === "utkast" ? likhet(svar.svar, q.svar) : 0;
         const g = grad({ atgard: svar.atgard, likhet: l });
