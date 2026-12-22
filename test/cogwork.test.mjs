@@ -22,6 +22,8 @@ test("kurslistan från CogWork blir kunskap med lediga platser, utan gamla och d
   assert.deepEqual(list.map((c) => c.namn), ["Salsa 1", "Bachata 2"]);
   assert.equal(list[0].platserKvar, 3);
   assert.equal(list[1].status, "bokningen öppnar 2027-01-05");
+  const sameDay = await courses({ COGWORK_ORG: "exempel" }, { fetchImpl, today: "2027-01-05" });
+  assert.equal(sameDay[1].status, "bokningen öppnar 2027-01-05");
   const text = coursesText(list, { now: new Date("2026-12-02T10:00:00Z") });
   assert.match(text, /- Salsa 1, termin VT 2027, måndag 18:00-19:00, 2027-01-18 till 2027-04-12, 12 tillfällen, plats Sal A, nivå Nybörjare, pris 1650 SEK, går att boka, 3 platser kvar, bokas på https:\/\/dans.se\/x\/1/);
   await assert.rejects(courses({ COGWORK_ORG: "a b" }, { fetchImpl }), /ogiltig organisation/);
