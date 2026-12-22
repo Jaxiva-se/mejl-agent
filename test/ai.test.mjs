@@ -23,7 +23,7 @@ test("tjänsten och modellerna väljs med MEJL_AI och MEJL_MODELL", () => {
   assert.equal(service({ MEJL_AI: "Mistral" }), "mistral");
   assert.throws(() => service({ MEJL_AI: "gemini" }), /claude, openai eller mistral/);
   assert.equal(aiKeyName({ MEJL_AI: "openai" }), "OPENAI_API_KEY");
-  assert.deepEqual(models({}), { main: "claude-sonnet-5-5", sort: "claude-haiku-5-5", judge: "claude-sonnet-5-5" });
+  assert.deepEqual(models({}), { main: "claude-sonnet-5-6", sort: "claude-haiku-5-5", judge: "claude-sonnet-5-6" });
   assert.deepEqual(models({ CLAUDE_MODEL: "claude-opus-5-5", MEJL_SORTERA_MODELL: "av", MEJL_BEDOM_MODELL: "av" }), { main: "claude-opus-5-5", sort: "", judge: "" });
   assert.deepEqual(models({ MEJL_AI: "mistral" }), { main: "mistral-large-latest", sort: "mistral-small-latest", judge: "mistral-large-latest" });
   // OpenAI has no default: the model must be chosen.
