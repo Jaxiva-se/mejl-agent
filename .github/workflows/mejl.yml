@@ -45,6 +45,9 @@ on:
       antal:
         description: "Bara för provbank: hur många gamla frågor (standard 100)."
         required: false
+      modell:
+        description: "Bara för provbank: prova en annan modell, utan att den vanliga agenten byter. Tomt är agentens modell."
+        required: false
       sedan:
         description: "Bara för importera och prov: läs mejl från och med detta datum (2024-01-01). Tomt är allt."
         required: false
@@ -221,6 +224,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.lage == 'provbank'
         env:
           MEJL_PROVBANK_ANTAL: ${{ inputs.antal || 100 }}
+          MEJL_MODELL: ${{ inputs.modell || vars.MEJL_MODELL || vars.CLAUDE_MODEL }}
           MEJL_PROVBANK_MANADER: ${{ vars.MEJL_PROVBANK_MANADER || 12 }}
         run: node provbank.mjs
       - name: Bedöm provbänken igen
